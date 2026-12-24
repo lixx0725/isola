@@ -1,0 +1,11 @@
+[package]
+name = "isola-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+isola-core.workspace = true
+gpui.workspace = true
+jiff.workspace = true
+tracing.workspace = true

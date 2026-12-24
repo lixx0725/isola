@@ -1,0 +1,10 @@
+[package]
+name = "isola-platform"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }

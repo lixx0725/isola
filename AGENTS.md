@@ -1,0 +1,31 @@
+# Isola · Agent 接手约定
+
+先阅读 [用户说明](README.md)、[交接记录](docs/HANDOFF.md) 和 [设计约定](docs/DESIGN.md)。以仓库实际代码和用户最近的明确决定为准。
+
+## 授权与版本
+
+- 默认只讨论。仅当用户明确要求输出代码、编写或修改实现时才开始写代码。方案认可、提问和评审本身不授权改代码。
+- 工作区版本固定为 **0.0.1**。只有用户明确要求升级才改根 Cargo.toml 的 workspace.package.version，随后同步 Cargo.lock 和文档。功能完成、修复、提交、路线图进度均不触发自动升级。不要自行创建版本标签或发布 Release。
+- 不把本次初始上传的授权延伸到后续推送。保护用户未提交的更改和本地数据。不要提交日志、真实配置、个人信息或构建目录。
+
+## 工程原则
+
+- Windows 单屏，Rust 2024、GPUI。保留四个 crate。按功能组织模块，未发生的需求不创建占位代码。仅在有明确替换需求时引入 trait。避免通用 Repository、Service、Manager 层叠。
+- 代码标识符英文，源码说明中文。模块用 //!，结构体及全部字段、枚举及变体、trait、公开接口和重要方法用 ///。复杂流程交代原因、单位、失效条件。unsafe 块前说明调用前提、句柄所有权和释放规则。
+- 应用日志统一英文，使用 tracing。新增 target 要更新 logging.rs 的允许列表。禁止逐帧打印或记录用户内容、路径、账号、验证码和凭据。
+- 用户目录固定为 ~/.lixx/isle/。自动化测试用临时目录。配置增加字段前考虑旧版本的拒绝未知字段行为。新增依赖使用最新兼容稳定版，提交锁文件，避免无关升级。
+- 开发结束更新 docs/HANDOFF.md 的完成范围、验证结果、已知缺口与下一步。用户可见行为变化同步 README.md。设计变化同步 docs/DESIGN.md。
+
+## 验证
+
+在 Windows MSVC 上从仓库根目录运行下列命令。无 Windows 桌面时区分跨目标检查、实际链接和实机运行，不能互相替代。
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked -p isola
+```
+
+非 Windows 主机可运行 `cargo test --locked -p isola-core -p isola` 验证纯逻辑。涉及原生窗口的改动需要执行交接记录中的实机检查。
