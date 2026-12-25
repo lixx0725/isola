@@ -9,7 +9,11 @@ use std::{
 /// 仅文件不存在时使用缺省值。损坏或未来版本的配置保留原样。
 pub fn load(path: &Path) -> io::Result<Preferences> {
     match fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).map_err(|_| io::ErrorKind::InvalidData.into()),
+        Ok(text) => toml::from_str::<Preferences>(&text)
+            .ok()
+            .filter(|p| (1..=isola_core::countdown::MAX).contains(&p.timer_seconds))
+            .ok_or(())
+            .map_err(|_| io::ErrorKind::InvalidData.into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(e) => Err(e),
     }
@@ -39,8 +43,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.toml");
         assert!(!load(&path).unwrap().milliseconds);
+        fs::write(&path, "milliseconds = true").unwrap();
+        assert_eq!(load(&path).unwrap().timer_seconds, 300);
         for milliseconds in [true, false] {
-            let prefs = Preferences { milliseconds };
+            let prefs = Preferences {
+                milliseconds,
+                timer_seconds: 127,
+            };
             save(&path, prefs).unwrap();
             assert_eq!(load(&path).unwrap(), prefs);
         }
@@ -50,7 +59,12 @@ mod tests {
     fn invalid_or_future_settings_are_rejected() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.toml");
-        for text in ["[invalid", "unknown = true"] {
+        for text in [
+            "[invalid",
+            "unknown = true",
+            "timer_seconds = 0",
+            "timer_seconds = 360000",
+        ] {
             fs::write(&path, text).unwrap();
             assert!(load(&path).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), text);

@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// 保存到配置文件的显示偏好。展开状态只属于当前窗口。
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     /// 是否在常驻时分秒后追加三位毫秒。
     pub milliseconds: bool,
+    /// 最近一次主动开始的时长，单位秒，不包含临时追加。
+    pub timer_seconds: u32,
 }
 
 /// 固定宽度的 24 小时制时间，避免系统区域设置改变排版。
@@ -54,4 +56,14 @@ mod tests {
     }
 }
 
+pub mod countdown;
 pub mod interaction;
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            milliseconds: false,
+            timer_seconds: 300,
+        }
+    }
+}

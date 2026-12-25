@@ -91,23 +91,22 @@ pub fn panel(progress: f32) -> impl IntoElement {
     .size_full()
 }
 
-/// 从正上方顺时针沿两段直线和两段半圆描绘当前分钟的进度。
-/// 每秒更新一次，不让静止时钟为装饰持续请求帧。
-pub fn progress(second: i8) -> impl IntoElement {
+/// 从正上方顺时针沿两段直线和两段半圆描绘剩余进度。
+pub fn progress(fraction: f32, color: u32, weight: f32) -> impl IntoElement {
     use gpui::{PathBuilder, point};
     use std::f32::consts::{FRAC_PI_2, PI};
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            if second == 0 {
+            if fraction <= 0. {
                 return;
             }
             let r = f32::from(bounds.size.height) / 2. - 1.;
             let straight = f32::from(bounds.size.width - bounds.size.height);
             let half = straight + PI * r;
-            let end = half * 2. * f32::from(second) / 60.;
+            let end = half * 2. * fraction;
             let center = bounds.center();
-            let mut line = PathBuilder::stroke(px(1.));
+            let mut line = PathBuilder::stroke(px(weight));
             line.move_to(point(center.x, center.y - px(r)));
             let steps = (end / 2.).ceil() as usize;
             for i in 1..=steps {
@@ -124,7 +123,7 @@ pub fn progress(second: i8) -> impl IntoElement {
                 line.line_to(point(center.x + px(x * sign), center.y + px(y * sign)));
             }
             if let Ok(path) = line.build() {
-                window.paint_path(path, rgba(0xffffff70));
+                window.paint_path(path, rgba(color));
             }
         },
     )
@@ -132,4 +131,27 @@ pub fn progress(second: i8) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// 完成标记由圆环和两段勾线组成，避免依赖字体的符号覆盖。
+pub fn check(t: f32) -> impl IntoElement {
+    use gpui::{PathBuilder, point};
+    canvas(
+        |_, _, _| (),
+        move |b, _, w, _| {
+            let mut path = PathBuilder::stroke(px(1.45));
+            let pos = |x, y| point(b.origin.x + px(x), b.origin.y + px(y));
+            path.move_to(pos(4., 7.));
+            let p = (t * 3.).min(1.);
+            path.line_to(pos(4. + 2. * p, 7. + 2. * p));
+            if t > 1. / 3. {
+                let q = (t * 1.5 - 0.5).min(1.);
+                path.line_to(pos(6. + 4.3 * q, 9. - 4.8 * q));
+            }
+            if let Ok(path) = path.build() {
+                w.paint_path(path, rgb(0x79dfbd))
+            }
+        },
+    )
+    .size(px(14.))
 }

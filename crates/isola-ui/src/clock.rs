@@ -91,34 +91,7 @@ impl Island {
                         .child(format!(".{:03}", now.millisecond())),
                 )
             });
-        let footer = div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(32.))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(254.))
-                    .h(px(1.))
-                    .bg(rgb(0x212124)),
-            )
-            .child(components::selected_tab("时钟"))
-            .when(self.failed, |d| {
-                d.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(0xffac78))
-                        .child("设置未保存"),
-                )
-            })
-            .child(
-                components::focus_button("focus", self.interaction.focused)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_focus(window, cx))),
-            );
+        let footer = self.footer(cx);
         div()
             .flex()
             .flex_col()

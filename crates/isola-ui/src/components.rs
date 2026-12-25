@@ -47,7 +47,7 @@ pub fn focus_button(id: &'static str, active: bool) -> Stateful<Div> {
 }
 
 /// 已实现的子功能使用上沿短线表示当前页，未开放的能力不创建虚假入口。
-pub fn selected_tab(title: &'static str) -> Div {
+pub fn tab(title: &'static str, active: bool) -> Div {
     div()
         .relative()
         .flex()
@@ -56,18 +56,20 @@ pub fn selected_tab(title: &'static str) -> Div {
         .w(px(64.))
         .h(px(32.))
         .text_size(px(12.))
-        .text_color(rgb(0xf5f5f7))
+        .text_color(rgb(if active { 0xf5f5f7 } else { 0x99999e }))
         .child(title)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left(px(22.))
-                .w(px(20.))
-                .h(px(1.5))
-                .rounded_full()
-                .bg(rgb(0xf5f5f7)),
-        )
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(52.))
+                    .w(px(20.))
+                    .h(px(1.5))
+                    .rounded_full()
+                    .bg(rgb(0xf5f5f7)),
+            )
+        })
 }
 
 /// 开关文字与轨道共用热区。位置参数从 0 到 1，允许切换中途反向。

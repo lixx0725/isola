@@ -119,3 +119,63 @@ mod tests {
         assert_eq!(m.sample(mid + SHAPE), 1.);
     }
 }
+
+/// 主岛按聚焦进度改变高度，面板始终以实际下沿为锚点。
+pub const fn height(zoom: f32) -> f32 {
+    38. + 5. * zoom
+}
+
+/// 在同一次计算中确定两个终点，避免经过空岛。秒数为零仍保留完成提示。
+pub fn widths(
+    precise: bool,
+    clock_focus: bool,
+    timer_focus: bool,
+    seconds: Option<u32>,
+) -> [f32; 2] {
+    let chars = if precise { 12. } else { 8. };
+    let long = seconds.is_some_and(|s| s >= 3600);
+    if timer_focus && seconds.is_some() {
+        return [0., if long { 136. } else { 116. }];
+    }
+    if clock_focus {
+        return [40. + chars * 11.4, 0.];
+    }
+    [
+        40. + chars * 9.,
+        match seconds {
+            None => 0.,
+            Some(_) if long => 100.,
+            Some(_) => 84.,
+        },
+    ]
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn completion_keeps_its_slot() {
+        for focused in [false, true] {
+            assert_eq!(
+                widths(false, false, focused, Some(1)),
+                widths(false, false, focused, Some(0))
+            );
+        }
+        assert_eq!(height(0.), 38.);
+        assert_eq!(height(1.), 43.);
+        assert_eq!(widths(true, false, false, Some(3600)), [148., 100.]);
+        assert_eq!(widths(false, false, true, None), [112., 0.]);
+    }
+    #[test]
+    fn exit_has_no_intermediate_shrink() {
+        let mut a = Motion::new(0., SHAPE);
+        let mut b = Motion::new(116., SHAPE);
+        let now = Instant::now();
+        a.target(112., now);
+        b.target(0., now);
+        for i in 0..=360 {
+            let t = now + Duration::from_millis(i);
+            assert!((111.999..=116.001).contains(&(a.sample(t) + b.sample(t))));
+        }
+    }
+}
