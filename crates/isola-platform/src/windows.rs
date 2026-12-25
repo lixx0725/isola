@@ -1,4 +1,4 @@
-//! 将原生窗口裁成岛与面板的并集，透明间隙不拦截桌面点击。
+//! 将原生窗口裁成岛与面板的并集，主岛区域包含投影，区域外透传点击。
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
@@ -43,4 +43,26 @@ pub fn clip_window(window: WindowHandle<'_>, scale: f32, boxes: &[[f32; 5]]) -> 
         }
     }
     true
+}
+
+/// 仅在详情打开时检查左键是否按在其他窗口，用于点击不会激活的桌面区域。
+/// 不安装全局钩子，也不保存坐标。
+pub fn outside_press(window: WindowHandle<'_>) -> bool {
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
+            WindowsAndMessaging::{GetCursorPos, WindowFromPoint},
+        },
+    };
+    let RawWindowHandle::Win32(handle) = window.as_raw() else {
+        return false;
+    };
+    let mut point = POINT::default();
+    // SAFETY: POINT 为栈上有效输出缓冲，当前窗口句柄只用于比较。
+    unsafe {
+        GetAsyncKeyState(VK_LBUTTON as i32) < 0
+            && GetCursorPos(&mut point) != 0
+            && WindowFromPoint(point) != handle.hwnd.get() as _
+    }
 }

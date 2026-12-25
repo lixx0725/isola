@@ -42,6 +42,20 @@ fn main() {
     };
     use raw_window_handle::HasWindowHandle;
 
+    use isola_platform::{Desktop, DesktopAction};
+    // 第二个进程只唤醒已有窗口，不写配置，也不注册控制台处理器。
+    let desktop = match Desktop::start() {
+        Ok(Some(desktop)) => desktop,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!(
+                "Failed to initialize single instance ({:?})",
+                error.raw_os_error()
+            );
+            std::process::exit(1);
+        }
+    };
+    let interrupts = isola_platform::console_interrupts();
     let Some(home) = std::env::home_dir() else {
         eprintln!("Home directory unavailable");
         std::process::exit(1);
@@ -61,6 +75,19 @@ fn main() {
     let prefs = loaded.unwrap_or_default();
 
     gpui_platform::application().run(move |cx: &mut App| {
+        // 控制台线程不能直接操作窗口。正常退出会释放日志守卫。
+        match interrupts {
+            Ok(Some(rx)) => cx
+                .spawn(async move |cx| {
+                    if rx.recv().await.is_ok() {
+                        tracing::info!(target: "app", "Console interrupt received");
+                        cx.update(|cx| cx.quit());
+                    }
+                })
+                .detach(),
+            Ok(None) => {}
+            Err(_) => tracing::warn!(target: "app", "Console interrupt handler unavailable"),
+        }
         let Some(display) = cx.primary_display() else {
             tracing::error!(target:"platform.window","Primary display unavailable");
             cx.quit();
@@ -70,7 +97,7 @@ fn main() {
         let extent = size(px(isola_ui::WIDTH), px(isola_ui::HEIGHT));
         let origin = point(
             area.origin.x + (area.size.width - extent.width) / 2.,
-            area.origin.y + px(12.),
+            area.origin.y + px(isola_ui::window_top(area.size.height.into())),
         );
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -80,6 +107,8 @@ fn main() {
             titlebar: None,
             focus: false,
             kind: WindowKind::PopUp,
+            // 桌面常驻岛通常不持有焦点。动画按需申请帧，保留低电量与温控限速。
+            inactive_frame_interval: None,
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -97,15 +126,56 @@ fn main() {
                             isola_platform::clip_window(handle, window.scale_factor(), boxes)
                         })
                     },
+                    |window| {
+                        HasWindowHandle::window_handle(window)
+                            .is_ok_and(isola_platform::outside_press)
+                    },
                     window,
                     cx,
                 )
             })
         });
         cx.spawn(async move |cx| {
-            if result.await.is_err() {
+            let Ok(handle) = result.await else {
                 tracing::error!(target:"platform.window","Failed to open island");
                 cx.update(|cx| cx.quit());
+                return;
+            };
+            // 托盘与窗口同线程，事件回调只入队。不可见时依旧消费再次启动信号。
+            let tray = desktop
+                .tray()
+                .map_err(|_| tracing::warn!(target:"platform.window","Tray unavailable"))
+                .ok();
+            let mut visible = true;
+            while let Ok(action) = desktop.actions.recv().await {
+                let next = match action {
+                    DesktopAction::Quit => {
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
+                    DesktopAction::Show => true,
+                    DesktopAction::Toggle => !visible,
+                };
+                let applied = handle.update(cx, |view, window, cx| {
+                    let ok = HasWindowHandle::window_handle(window)
+                        .is_ok_and(|hwnd| isola_platform::show_window(hwnd, next));
+                    if ok {
+                        view.set_presented(next, cx);
+                    }
+                    ok
+                });
+                match applied {
+                    Ok(true) => {
+                        visible = next;
+                        if let Some(icon) = &tray {
+                            icon.reflect(visible);
+                        }
+                    }
+                    Ok(false) => {
+                        tracing::warn!(target:"platform.window","Failed to change visibility")
+                    }
+                    Err(_) => break,
+                }
             }
         })
         .detach();
