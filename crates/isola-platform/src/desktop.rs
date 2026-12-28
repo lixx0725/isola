@@ -16,7 +16,7 @@ use tray_icon::{
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
-    System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
+    System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
     UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindowAsync},
 };
 
@@ -25,8 +25,12 @@ use windows_sys::Win32::{
 pub enum DesktopAction {
     /// 重复启动时始终显示已有窗口。
     Show,
+    /// 配置完成原子替换，保留窗口显隐状态。
+    Reload,
     /// 托盘单击或菜单切换。
     Toggle,
+    /// 仅在本次进程中隐藏私人标签。
+    Privacy,
     /// 通过 GPUI 执行正常退出。
     Quit,
 }
@@ -55,26 +59,40 @@ fn signal(event: &OwnedHandle) -> io::Result<()> {
     }
 }
 
+/// 与主实例共用命名规则，不通过事件传递私人内容。
+const NAME: &str = "Local\\Lixx.Isola.Show.1";
+/// 创建会话内自动复位事件，并报告是否已有持有者。
+fn named_event(name: &str) -> io::Result<(Arc<OwnedHandle>, bool)> {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: 名称以 NUL 结尾。必须在另一个系统调用前读取创建结果。
+    let (raw, existing) = unsafe {
+        let handle = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+        (handle, GetLastError())
+    };
+    if raw.is_null() {
+        return Err(io::Error::from_raw_os_error(existing as i32));
+    }
+    // SAFETY: 非空返回值对应本进程独占的一份句柄，恰好交给 OwnedHandle 一次。
+    let event = Arc::new(unsafe { OwnedHandle::from_raw_handle(raw) });
+    Ok((event, existing == ERROR_ALREADY_EXISTS))
+}
+/// 只通知已有实例。没有运行实例时配置留待下次启动加载。
+pub fn notify_preferences() {
+    if let Ok((event, true)) = named_event(&format!("{NAME}.Reload")) {
+        let _ = signal(&event);
+    }
+}
+
 impl Desktop {
     /// 在读写配置前原子地取得首实例身份。后续实例只发信号，返回 None。
     pub fn start() -> io::Result<Option<Self>> {
-        Self::start_named("Local\\Lixx.Isola.Show.1")
+        Self::start_named(NAME)
     }
 
     /// 使用独立名称测试系统事件，避免唤醒用户正在运行的实例。
     fn start_named(name: &str) -> io::Result<Option<Self>> {
-        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // SAFETY: 名称以 NUL 结尾。必须在另一个系统调用前读取创建结果。
-        let (raw, existing) = unsafe {
-            let handle = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
-            (handle, GetLastError())
-        };
-        if raw.is_null() {
-            return Err(io::Error::from_raw_os_error(existing as i32));
-        }
-        // SAFETY: 非空返回值对应本进程独占的一份句柄，恰好交给 OwnedHandle 一次。
-        let event = Arc::new(unsafe { OwnedHandle::from_raw_handle(raw) });
-        if existing == ERROR_ALREADY_EXISTS {
+        let (event, existing) = named_event(name)?;
+        if existing {
             signal(&event)?;
             return Ok(None);
         }
@@ -82,16 +100,21 @@ impl Desktop {
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
         let listener = event.clone();
+        let (reload, _) = named_event(&format!("{name}.Reload"))?;
         let sender = tx.clone();
         let worker = thread::Builder::new()
             .name("isola-activation".into())
             .spawn(move || {
-                // SAFETY: 线程持有事件的强引用，等待期间不会发生句柄关闭。
-                while unsafe { WaitForSingleObject(listener.as_raw_handle(), INFINITE) }
-                    == WAIT_OBJECT_0
-                {
-                    if stop.load(Ordering::Acquire) || sender.try_send(DesktopAction::Show).is_err()
-                    {
+                let handles = [listener.as_raw_handle(), reload.as_raw_handle()];
+                loop {
+                    // SAFETY: 线程持有两个事件的强引用，数组长度与参数一致，等待不会移交所有权。
+                    let index = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    let action = match index {
+                        WAIT_OBJECT_0 => DesktopAction::Show,
+                        n if n == WAIT_OBJECT_0 + 1 => DesktopAction::Reload,
+                        _ => break,
+                    };
+                    if stop.load(Ordering::Acquire) || sender.try_send(action).is_err() {
                         break;
                     }
                 }
@@ -108,8 +131,9 @@ impl Desktop {
     /// 在 GPUI 所在线程创建图标。注册失败不影响时钟运行。
     pub fn tray(&self) -> Result<Tray, Box<dyn std::error::Error>> {
         let toggle = MenuItem::new("隐藏岛", true, None);
+        let privacy = MenuItem::new("开启临时隐私", true, None);
         let quit = MenuItem::new("退出 Isola", true, None);
-        let menu = Menu::with_items(&[&toggle, &quit])?;
+        let menu = Menu::with_items(&[&toggle, &privacy, &quit])?;
         let icon = TrayIconBuilder::new()
             .with_icon(clock_icon()?)
             .with_tooltip("Isola")
@@ -117,11 +141,14 @@ impl Desktop {
             .with_menu(Box::new(menu))
             .build()?;
         let toggle_id = toggle.id().clone();
+        let privacy_id = privacy.id().clone();
         let quit_id = quit.id().clone();
         let sender = self.tx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let action = if event.id == toggle_id {
                 DesktopAction::Toggle
+            } else if event.id == privacy_id {
+                DesktopAction::Privacy
             } else if event.id == quit_id {
                 DesktopAction::Quit
             } else {
@@ -144,6 +171,7 @@ impl Desktop {
         }));
         Ok(Tray {
             _icon: icon,
+            privacy,
             toggle,
         })
     }
@@ -166,9 +194,19 @@ pub struct Tray {
     _icon: TrayIcon,
     /// 保持菜单文字与主岛可见性同步。
     toggle: MenuItem,
+    /// 临时隐私开关。
+    privacy: MenuItem,
 }
 
 impl Tray {
+    /// 只反映临时开关，不修改用户的持久隐私级别。
+    pub fn reflect_privacy(&self, enabled: bool) {
+        self.privacy.set_text(if enabled {
+            "关闭临时隐私"
+        } else {
+            "开启临时隐私"
+        });
+    }
     /// 根据当前可见性显示下一步动作。
     pub fn reflect(&self, visible: bool) {
         self.toggle

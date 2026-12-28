@@ -1,17 +1,21 @@
+#![forbid(unsafe_code)]
 //! 时钟规则。传入同一份本地时间快照，绘制和唤醒使用一致的时间基准。
 use jiff::civil::Time;
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
+pub mod config;
+mod event;
+mod features;
+mod island;
+pub use config::preferences;
+pub use event::{reminder, scheduler};
+pub use features::{
+    calendar,
+    time::{alarm, countdown, stopwatch},
+    weather,
+};
+pub use island::{interaction, policy, presentation, registry};
 
-/// 保存到配置文件的显示偏好。展开状态只属于当前窗口。
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Preferences {
-    /// 是否在常驻时分秒后追加三位毫秒。
-    pub milliseconds: bool,
-    /// 最近一次主动开始的时长，单位秒，不包含临时追加。
-    pub timer_seconds: u32,
-}
+pub use preferences::Preferences;
+use std::time::Duration;
 
 /// 固定宽度的 24 小时制时间，避免系统区域设置改变排版。
 pub fn clock_text(now: Time, milliseconds: bool) -> String {
@@ -42,7 +46,7 @@ mod tests {
     fn default_clock_includes_seconds() {
         let t = Time::new(21, 0, 9, 875_000_000).unwrap();
         assert_eq!(
-            clock_text(t, Preferences::default().milliseconds),
+            clock_text(t, Preferences::default().time.clock.milliseconds),
             "21:00:09"
         );
         assert_eq!(until_next_second(t), Duration::from_millis(125));
@@ -53,17 +57,5 @@ mod tests {
         let t = Time::new(23, 59, 59, 999_999_999).unwrap();
         assert_eq!(until_next_second(t), Duration::from_nanos(1));
         assert_eq!(until_next_second(Time::midnight()), Duration::from_secs(1));
-    }
-}
-
-pub mod countdown;
-pub mod interaction;
-
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            milliseconds: false,
-            timer_seconds: 300,
-        }
     }
 }

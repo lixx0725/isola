@@ -1,0 +1,5 @@
+error: Duplicate field `alias`
+ --> tests/ui/duplicate.rs:4:25
+  |
+4 |     #[setting(alias="a",alias="b")]
+  |                         ^^^^^

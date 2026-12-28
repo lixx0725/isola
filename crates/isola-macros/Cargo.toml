@@ -1,0 +1,20 @@
+[package]
+name = "isola-macros"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+darling = "0.24"
+syn = { version = "3", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+trybuild = "1"

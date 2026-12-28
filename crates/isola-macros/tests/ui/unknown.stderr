@@ -1,0 +1,5 @@
+error: Unknown field: `unkn`
+ --> tests/ui/unknown.rs:4:15
+  |
+4 |     #[setting(unkn)]
+  |               ^^^^

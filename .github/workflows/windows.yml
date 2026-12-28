@@ -1,0 +1,26 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Format
+        run: cargo +stable fmt --all -- --check
+      - name: Check
+        run: cargo +stable check --workspace --all-targets --locked
+      - name: Lint
+        run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo +stable test --workspace --locked
+      - name: Build
+        run: cargo +stable build --release --locked -p isola

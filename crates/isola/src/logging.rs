@@ -43,7 +43,14 @@ where
 }
 
 /// 日志目录不可写时退回标准错误。守卫必须存活至事件循环结束。
+#[cfg(windows)]
 pub fn init(dir: &Path) -> WorkerGuard {
+    let (subscriber, guard) = subscriber(dir);
+    subscriber.init();
+    guard
+}
+/// 独立构造订阅器，测试时限定在线程内，避免并行测试相互写入。
+fn subscriber(dir: &Path) -> (impl Subscriber + Send + Sync, WorkerGuard) {
     let output: Box<dyn std::io::Write + Send> = match RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("isola")
@@ -58,19 +65,26 @@ pub fn init(dir: &Path) -> WorkerGuard {
     let filter = tracing_subscriber::filter::filter_fn(|m| {
         matches!(
             m.target(),
-            "app" | "config" | "platform.window" | "time.clock"
+            "app"
+                | "weather"
+                | "config"
+                | "platform.window"
+                | "calendar"
+                | "time.clock"
+                | "time.alarm"
+                | "time.timer"
+                | "time.watch"
+                | "storage"
         ) && *m.level() <= tracing::Level::INFO
     });
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .event_format(LogFormat)
-                .with_writer(writer)
-                .with_filter(filter),
-        )
-        .init();
-    guard
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .event_format(LogFormat)
+            .with_writer(writer)
+            .with_filter(filter),
+    );
+    (subscriber, guard)
 }
 
 #[cfg(test)]
@@ -80,17 +94,25 @@ mod tests {
     #[test]
     fn writes_only_project_events_without_ansi() {
         let dir = tempfile::tempdir().unwrap();
-        let guard = init(dir.path());
+        let (sub, guard) = subscriber(dir.path());
+        let scope = tracing::subscriber::set_default(sub);
         tracing::info!(target: "app", version = env!("CARGO_PKG_VERSION"), "Application started");
         tracing::info!(target: "external", "Filtered event");
+        tracing::info!(target: "time.alarm", count = 2, "Alarm schedules reached");
+        tracing::debug!(target: "app", "Debug event");
+        drop(scope);
         drop(guard);
         let mut contents = String::new();
         for file in std::fs::read_dir(dir.path()).unwrap() {
             contents.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
         }
-        assert_eq!(contents.lines().count(), 1);
+        assert_eq!(contents.lines().count(), 2);
         assert!(contents.contains("INFO   app"));
         assert!(contents.contains("Application started"));
+        assert!(contents.contains("time.alarm"));
+        assert!(contents.contains("count=2"));
+        assert!(!contents.contains("Filtered event"));
+        assert!(!contents.contains("Debug event"));
         assert!(!contents.contains('\x1b'));
     }
 }

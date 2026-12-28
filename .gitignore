@@ -4,3 +4,9 @@
 .vs/
 .idea/
 .DS_Store
+
+# 本地凭据与运行数据
+*.pem
+*.key
+/data/
+/config.toml

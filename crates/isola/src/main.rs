@@ -1,36 +1,28 @@
+#![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Isola 入口。仅 Windows 发布，其他主机可单独运行配置与时间测试。
 #[cfg(any(windows, test))]
+mod cli;
+#[cfg(any(windows, test))]
+mod config;
+#[cfg(windows)]
+use config::live;
+#[cfg(any(windows, test))]
+use config::{holidays, settings};
+#[cfg(any(windows, test))]
 mod logging;
 #[cfg(any(windows, test))]
-mod settings;
+mod runtime;
+
+#[cfg(any(windows, test))]
+mod storage;
+#[cfg(any(windows, test))]
+mod weather;
 
 #[cfg(not(windows))]
 fn main() {
     eprintln!("Isola requires Windows.");
     std::process::exit(1);
-}
-
-/// 持有进程级资源。用户界面的临时状态由 GPUI 视图自行管理。
-#[cfg(windows)]
-struct AppContext {
-    /// 用户偏好文件的绝对路径。
-    config: std::path::PathBuf,
-    /// 防止损坏的配置被默认值静默覆盖。
-    writable: bool,
-}
-
-#[cfg(windows)]
-impl AppContext {
-    /// 配置保存失败时保留当前显示，并通知界面显示错误。
-    fn save(&self, prefs: isola_core::Preferences) -> bool {
-        if !self.writable || settings::save(&self.config, prefs).is_err() {
-            tracing::warn!(target:"config","Failed to save preferences");
-            return false;
-        }
-        tracing::info!(target:"time.clock",milliseconds=prefs.milliseconds,"Clock precision changed");
-        true
-    }
 }
 
 /// 装配系统窗口、数据目录、日志和时钟视图。
@@ -43,6 +35,11 @@ fn main() {
     use raw_window_handle::HasWindowHandle;
 
     use isola_platform::{Desktop, DesktopAction};
+    if std::env::args_os().len() > 1 {
+        let _ = isola_platform::console_interrupts();
+        cli::run();
+        return;
+    }
     // 第二个进程只唤醒已有窗口，不写配置，也不注册控制台处理器。
     let desktop = match Desktop::start() {
         Ok(Some(desktop)) => desktop,
@@ -60,19 +57,34 @@ fn main() {
         eprintln!("Home directory unavailable");
         std::process::exit(1);
     };
-    let root = home.join(".lixx").join("isle");
+    let root = home.join(".lixx").join("isola");
     let _guard = logging::init(&root.join("logs"));
-    tracing::info!(target:"app",version=env!("CARGO_PKG_VERSION"),"Application started");
+    tracing::info!(target: "app", version = env!("CARGO_PKG_VERSION"), "Application started");
     let config = root.join("config.toml");
-    let loaded = settings::load(&config);
-    let app = AppContext {
-        config,
-        writable: loaded.is_ok(),
-    };
-    if !app.writable {
-        tracing::warn!(target:"config","Preferences unavailable, using defaults");
+    let loaded = settings::initialize(&config, false).and_then(|_| settings::load(&config));
+    if loaded.is_err() {
+        tracing::warn!(target: "config", "Preferences unavailable, using defaults");
     }
-    let prefs = loaded.unwrap_or_default();
+    let mut prefs = loaded.unwrap_or_default();
+    if let Ok(last) = storage::Store::open(&root.join("data/isola.db"))
+        .and_then(|db| db.last_timer(prefs.time.timer.last_seconds))
+    {
+        prefs.time.timer.last_seconds = last;
+    }
+    let mut files = holidays::AnnualFiles::default();
+    let holidays = files
+        .refresh(&root.join("data/holidays/cn"))
+        .unwrap_or_default();
+    let (monitor, updates) = live::start(&root, files, prefs.clone());
+    let (_runtime, client) = runtime::start_with_calendar(
+        root.join("data").join("isola.db"),
+        prefs.time.alarm,
+        holidays.clone(),
+    );
+    let (weather, forecasts) = weather::start(root.join("data/weather"), prefs.weather.clone());
+    let button = weather.clone();
+    let sync_weather = weather.clone();
+    let scheduler = client.actions.clone();
 
     gpui_platform::application().run(move |cx: &mut App| {
         // 控制台线程不能直接操作窗口。正常退出会释放日志守卫。
@@ -89,15 +101,19 @@ fn main() {
             Err(_) => tracing::warn!(target: "app", "Console interrupt handler unavailable"),
         }
         let Some(display) = cx.primary_display() else {
-            tracing::error!(target:"platform.window","Primary display unavailable");
+            tracing::error!(target: "platform.window", "Primary display unavailable");
             cx.quit();
             return;
         };
         let area = display.visible_bounds();
-        let extent = size(px(isola_ui::WIDTH), px(isola_ui::HEIGHT));
+        let mut placement = (prefs.island.scale, prefs.island.top_percent);
+        let extent = size(
+            px(isola_ui::WIDTH * placement.0),
+            px(isola_ui::HEIGHT * placement.0),
+        );
         let origin = point(
             area.origin.x + (area.size.width - extent.width) / 2.,
-            area.origin.y + px(isola_ui::window_top(area.size.height.into())),
+            area.origin.y + px(isola_ui::window_top(area.size.height.into(), &prefs)),
         );
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -119,8 +135,24 @@ fn main() {
         let result = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 isola_ui::Island::new(
+                    isola_ui::Services {
+                        client,
+                        refresh_weather: Box::new(move || {
+                            let _ = button.send(weather::Request::Refresh);
+                        }),
+                        holidays,
+                        animations: isola_platform::animations_enabled,
+                        quiet: isola_platform::quiet_mode,
+                    },
                     prefs,
-                    move |p| app.save(p),
+                    move |id, source, value| {
+                        if settings::commit(&config, id, source, Some(value)).is_err() {
+                            tracing::warn!(target:"config","Failed to save preference");
+                            return false;
+                        }
+                        tracing::info!(target:"config","Preference saved");
+                        true
+                    },
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|handle| {
                             isola_platform::clip_window(handle, window.scale_factor(), boxes)
@@ -137,18 +169,67 @@ fn main() {
         });
         cx.spawn(async move |cx| {
             let Ok(handle) = result.await else {
-                tracing::error!(target:"platform.window","Failed to open island");
+                tracing::error!(target: "platform.window", "Failed to open island");
                 cx.update(|cx| cx.quit());
                 return;
             };
+            cx.spawn(async move |cx| {
+                while let Ok((data, notify)) = forecasts.recv().await {
+                    if handle
+                        .update(cx, |view, _, cx| view.apply_weather(data, notify, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                while let Ok(update) = updates.recv().await {
+                    if handle
+                        .update(cx, |view, window, cx| match update {
+                            live::Update::Preferences(p) => {
+                                let _ =
+                                    sync_weather.send(weather::Request::Apply(p.weather.clone()));
+                                place(window, cx, &p, &mut placement);
+                                view.apply_preferences(*p, cx);
+                            }
+                            live::Update::Holidays(h) => {
+                                let action =
+                                    isola_core::scheduler::Action::Calendar(Box::new(h.clone()));
+                                let _ = scheduler.send(action);
+                                view.apply_holidays(h, cx);
+                            }
+                            live::Update::Birthday(year) => view.celebrate(year, cx),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
             // 托盘与窗口同线程，事件回调只入队。不可见时依旧消费再次启动信号。
             let tray = desktop
                 .tray()
-                .map_err(|_| tracing::warn!(target:"platform.window","Tray unavailable"))
+                .map_err(|_| tracing::warn!(target: "platform.window", "Tray unavailable"))
                 .ok();
             let mut visible = true;
             while let Ok(action) = desktop.actions.recv().await {
                 let next = match action {
+                    DesktopAction::Reload => {
+                        monitor.reload();
+                        let _ = weather.send(weather::Request::Check);
+                        continue;
+                    }
+                    DesktopAction::Privacy => {
+                        if let Ok(active) = handle.update(cx, |view, _, cx| view.toggle_privacy(cx))
+                            && let Some(icon) = &tray
+                        {
+                            icon.reflect_privacy(active);
+                        }
+                        continue;
+                    }
                     DesktopAction::Quit => {
                         cx.update(|cx| cx.quit());
                         break;
@@ -172,7 +253,7 @@ fn main() {
                         }
                     }
                     Ok(false) => {
-                        tracing::warn!(target:"platform.window","Failed to change visibility")
+                        tracing::warn!(target: "platform.window", "Failed to change visibility")
                     }
                     Err(_) => break,
                 }
@@ -180,5 +261,38 @@ fn main() {
         })
         .detach();
     });
-    tracing::info!(target:"app","Application stopped");
+    tracing::info!(target: "app", "Application stopped");
+}
+
+/// 仅当布局设置变化时移动窗口。失败时保留旧位置供下次重试。
+#[cfg(windows)]
+fn place(
+    window: &gpui::Window,
+    cx: &gpui::App,
+    p: &isola_core::Preferences,
+    placement: &mut (f32, u16),
+) {
+    use raw_window_handle::HasWindowHandle;
+    let next = (p.island.scale, p.island.top_percent);
+    if next == *placement {
+        return;
+    }
+    let Some(display) = cx.primary_display() else {
+        return;
+    };
+    let area = display.visible_bounds();
+    let width = isola_ui::WIDTH * next.0;
+    let rect = [
+        f32::from(area.origin.x) + (f32::from(area.size.width) - width) / 2.,
+        f32::from(area.origin.y) + isola_ui::window_top(area.size.height.into(), p),
+        width,
+        isola_ui::HEIGHT * next.0,
+    ];
+    if HasWindowHandle::window_handle(window)
+        .is_ok_and(|h| isola_platform::place_window(h, window.scale_factor(), rect))
+    {
+        *placement = next;
+    } else {
+        tracing::warn!(target:"platform.window","Window placement failed");
+    }
 }

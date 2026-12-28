@@ -1,0 +1,336 @@
+//! 和风响应边界。成功的空预警列表可以清空旧预警，请求失败不得清空。
+use isola_core::weather::{Forecast, Warning};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// 单位置缓存，只保留用户明确选中的一条。
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub(super) struct Place {
+    /// 对应的配置原文。
+    pub query: String,
+    /// 区县名称。
+    pub name: String,
+    /// 所属地市。
+    pub city: String,
+    /// 省级名称。
+    pub province: String,
+    /// 和风位置编号。
+    pub id: String,
+    /// 纬度。
+    pub lat: f64,
+    /// 经度。
+    pub lon: f64,
+}
+/// 同名地区允许使用“省/市/区”限定，无法消歧时返回候选编号供用户选择。
+pub(super) fn resolve(query: &str, v: &Value) -> Result<Place, String> {
+    let mut list = vec![];
+    for item in v["location"].as_array().ok_or("Location not found")? {
+        let string = |key: &str| item[key].as_str().unwrap_or_default().to_string();
+        let (Ok(lat), Ok(lon)) = (string("lat").parse::<f64>(), string("lon").parse::<f64>())
+        else {
+            continue;
+        };
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            continue;
+        }
+        let p = Place {
+            query: query.into(),
+            name: string("name"),
+            city: string("adm2"),
+            province: string("adm1"),
+            id: string("id"),
+            lat,
+            lon,
+        };
+        if p.id.is_empty() || p.name.is_empty() {
+            continue;
+        }
+        if p.id == query {
+            return Ok(p);
+        }
+        let address = format!("{}{}{}", p.province, p.city, p.name);
+        if query
+            .split('/')
+            .rev()
+            .skip(1)
+            .all(|x| address.contains(x.trim_end_matches(['省', '市'])))
+        {
+            list.push(p);
+        }
+    }
+    let key = query
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['市', '县', '区']);
+    let exact = list
+        .iter()
+        .filter(|p| p.name.trim_end_matches(['市', '县', '区']) == key)
+        .collect::<Vec<_>>();
+    if exact.len() == 1 {
+        return Ok(exact[0].clone());
+    }
+    match list.len() {
+        0 => Err("Location not found".into()),
+        1 => Ok(list.remove(0)),
+        _ => Err(format!(
+            "Select a location using its ID\n{}",
+            list.iter()
+                .map(|p| format!("{}  {} {} {}", p.id, p.province, p.city, p.name))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )),
+    }
+}
+/// 五种数据分开计算有效期和失败重试。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Feed {
+    /// 当前实况。
+    Current,
+    /// 每小时。
+    Hourly,
+    /// 每日。
+    Daily,
+    /// 官方预警。
+    Alerts,
+    /// 分钟降雨雪。
+    Rain,
+}
+impl Feed {
+    /// 经纬度路径和分钟预报参数的顺序不同。
+    pub fn path(self, p: &Place) -> String {
+        let pos = format!("{:.2}/{:.2}", p.lat, p.lon);
+        let path = match self {
+            Self::Current => format!("weather/v1/current/{pos}"),
+            Self::Hourly => format!("weather/v1/hourly/{pos}"),
+            Self::Daily => format!("weather/v1/daily/{pos}"),
+            Self::Alerts => format!("weatheralert/v1/current/{pos}"),
+            Self::Rain => {
+                return format!("v7/minutely/5m?location={:.2},{:.2}&lang=zh", p.lon, p.lat);
+            }
+        };
+        format!("{path}?localTime=true&lang=zh")
+    }
+}
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str()?.parse().ok())
+        .filter(|n| n.is_finite())
+}
+fn temp(v: &Value) -> Option<i16> {
+    Some(number(&v["value"])?.round() as i16)
+}
+fn stamp(v: &Value) -> Option<i64> {
+    Some(v.as_str()?.parse::<jiff::Timestamp>().ok()?.as_second())
+}
+fn condition(v: &Value) -> Option<&str> {
+    v["condition"]["text"].as_str()
+}
+/// 优先使用发布方的颜色，等级缺失时依据颜色给出排序。
+fn warning(v: &Value, old: &[Warning], now: i64) -> Option<Warning> {
+    let id = v["id"].as_str()?.to_owned();
+    let message = &v["messageType"];
+    if message["code"] == "cancel" {
+        return None;
+    }
+    let expires = stamp(&v["expireTime"]).unwrap_or(now + 3600);
+    if expires <= now {
+        return None;
+    }
+    let previous = old.iter().find(|w| {
+        w.id == id
+            || message["supersedes"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i == &w.id))
+    });
+    let c = &v["color"];
+    let (fallback, rank) = match c["code"].as_str().unwrap_or_default() {
+        "red" => (0xff6264, 4),
+        "orange" => (0xffa13a, 3),
+        "yellow" => (0xffd655, 2),
+        "blue" => (0x62b6ff, 1),
+        _ => (0xc3c3c9, 0),
+    };
+    let color = match (c["red"].as_u64(), c["green"].as_u64(), c["blue"].as_u64()) {
+        (Some(r), Some(g), Some(b)) if r.max(g).max(b) <= 255 => ((r << 16) | (g << 8) | b) as u32,
+        _ => fallback,
+    };
+    let rank = match v["severity"].as_str() {
+        Some("extreme") => 4,
+        Some("severe") => 3,
+        Some("moderate") => 2,
+        Some("minor") => 1,
+        _ => rank,
+    };
+    let detail = ["senderName", "headline", "description", "instruction"]
+        .into_iter()
+        .filter_map(|key| v[key].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(Warning {
+        origin: previous.map_or_else(|| id.clone(), |w| w.origin.clone()),
+        id,
+        rank,
+        color,
+        expires,
+        detail,
+        title: format!(
+            "{}{}预警",
+            v["eventType"]["name"].as_str().unwrap_or("气象"),
+            match c["code"].as_str() {
+                Some("red") => "红色",
+                Some("orange") => "橙色",
+                Some("yellow") => "黄色",
+                Some("blue") => "蓝色",
+                _ => "",
+            }
+        ),
+    })
+}
+/// 只提交通过最小结构校验的分组，防止接口异常污染缓存。
+pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: i64) -> Option<()> {
+    if v.get("error").is_some() || v.get("code").is_some_and(|c| c != "200") {
+        return None;
+    }
+    match feed {
+        Feed::Current => {
+            let temperature = temp(&v["temperature"])?;
+            let text = condition(v)?;
+            f.temperature = Some(temperature);
+            f.condition = text.into();
+            f.observed = stamp(&v["validTime"]).unwrap_or(now);
+            f.feels = temp(&v["feelsLike"]);
+            f.humidity = number(&v["humidity"]).map(|n| (100. * n).round() as u8);
+        }
+        Feed::Hourly | Feed::Daily => {
+            let hours = feed == Feed::Hourly;
+            let rows = v[if hours { "hours" } else { "days" }]
+                .as_array()?
+                .iter()
+                .take(if hours { 6 } else { 7 })
+                .filter_map(|row| {
+                    if hours {
+                        Some(format!(
+                            "{}　{}　{}°",
+                            row["forecastTime"].as_str()?.get(11..16)?,
+                            condition(row)?,
+                            temp(&row["temperature"])?
+                        ))
+                    } else {
+                        Some(format!(
+                            "{}　　 {}　　 {}° / {}°",
+                            row["forecastStartTime"].as_str()?.get(5..10)?,
+                            condition(&row["daytime"]).or_else(|| condition(&row["nighttime"]))?,
+                            temp(&row["temperatureMin"])?,
+                            temp(&row["temperatureMax"])?
+                        ))
+                    }
+                })
+                .collect::<Vec<_>>();
+            if rows.is_empty() {
+                return None;
+            }
+            if hours { f.hours = rows } else { f.days = rows }
+        }
+        Feed::Alerts => {
+            let list = if v["metadata"]["zeroResult"] == true {
+                &[][..]
+            } else {
+                v["alerts"].as_array()?.as_slice()
+            };
+            if list.iter().any(|i| i["id"].as_str().is_none()) {
+                return None;
+            }
+            let mut warnings: Vec<_> = list
+                .iter()
+                .filter_map(|item| warning(item, &f.alerts, now))
+                .collect();
+            warnings.sort_by_key(|w| std::cmp::Reverse(w.rank));
+            warnings.dedup_by(|a, b| a.id == b.id);
+            f.alerts = warnings;
+        }
+        Feed::Rain => {
+            let rows = v["minutely"].as_array()?;
+            f.rain = rows.windows(2).find_map(|pair| {
+                let a = &pair[0];
+                let at = stamp(&a["fxTime"])?;
+                if at <= now - 300
+                    || number(&a["precip"])? <= 0.
+                    || number(&pair[1]["precip"])? <= 0.
+                {
+                    return None;
+                }
+                Some((at, if a["type"] == "snow" { "雪" } else { "雨" }.to_owned()))
+            });
+        }
+    }
+    f.credits[index] = [
+        &v["metadata"]["attributions"],
+        &v["refer"]["sources"],
+        &v["refer"]["license"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_array)
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(String::from)
+    .collect();
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn locations_and_paths() {
+        let raw = json!({"location":[{"id":"1","name":"西湖","adm2":"杭州","lon":"120.13","lat":"30.26"},{"id":"2","name":"西湖","adm2":"南昌","lon":"115","lat":"28"}]});
+        assert!(resolve("西湖", &raw).is_err());
+        let p = resolve("杭州/西湖", &raw).unwrap();
+        assert!(Feed::Rain.path(&p).contains("120.13,30.26"));
+        assert!(Feed::Alerts.path(&p).contains("30.26/120.13"));
+        assert!(Feed::Current.path(&p).contains("current"));
+    }
+    #[test]
+    fn weather_and_forecasts() {
+        let mut f = Forecast::default();
+        apply(
+            &mut f,
+            Feed::Current,
+            0,
+            &json!({"temperature":{"value":4.7},"condition":{"text":"晴"},"humidity":0.4}),
+            1,
+        )
+        .unwrap();
+        assert_eq!(f.temperature, Some(5));
+        assert_eq!(f.humidity, Some(40));
+        apply(&mut f,Feed::Hourly,1,&json!({"hours":[{"forecastTime":"2026-01-01T12:00Z","temperature":{"value":5},"condition":{"text":"晴"}}]}),0).unwrap();
+        apply(&mut f,Feed::Daily,2,&json!({"days":[{"forecastStartTime":"2026-01-01T00:00Z","temperatureMin":{"value":1},"temperatureMax":{"value":5},"daytime":{"condition":{"text":"晴"}}}]}),0).unwrap();
+        assert_eq!(f.days.len() + f.hours.len(), 2);
+        let at = "2026-01-01T12:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        apply(&mut f,Feed::Rain,4,&json!({"minutely":[{"fxTime":"2026-01-01T12:00Z","precip":"0.1","type":"snow"},{"precip":"0.2"}]}),at-600).unwrap();
+        assert_eq!(f.summary(at - 600), "约 10 分钟后有雪");
+    }
+    #[test]
+    fn warning_lifecycle() {
+        let mut f = Forecast::default();
+        for (a, b) in [("a", ""), ("b", "a")] {
+            apply(&mut f,Feed::Alerts,3,&json!({"alerts":[{"id":a,"color":{"code":"orange"},"messageType":{"supersedes":[b]}}]}),0).unwrap();
+            assert_eq!(f.alerts[0].origin, "a");
+        }
+        assert!(apply(&mut f, Feed::Alerts, 3, &json!({"error":"offline"}), 0).is_none());
+        assert_eq!(f.alerts.len(), 1);
+        apply(
+            &mut f,
+            Feed::Alerts,
+            3,
+            &json!({"alerts":[{"id":"c","messageType":{"code":"cancel","supersedes":["b"]}}]}),
+            0,
+        )
+        .unwrap();
+        assert!(f.alerts.is_empty());
+    }
+}

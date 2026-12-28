@@ -1,0 +1,5 @@
+error: a group cannot have leaf options
+ --> tests/ui/incompatible.rs:5:5
+  |
+5 |     field: bool,
+  |     ^^^^^

@@ -1,0 +1,204 @@
+//! 静默接管只覆盖主岛，保留详情草稿和有效聚焦。动画绝不负责确认提醒。
+use crate::*;
+use isola_core::{
+    policy::Privacy,
+    reminder::{Alert, Policy, Response, Surface, Token},
+    scheduler::Action,
+};
+
+/// 接管状态保留末帧内容以支持反向过渡。
+pub(crate) struct Takeover {
+    /// 当前或退场中的提醒。
+    front: Option<Alert>,
+    /// 等待处理的数量，包含当前项。
+    count: usize,
+    /// 防止重复提交。
+    busy: bool,
+    /// 数据库失败时允许用户重试。
+    failed: bool,
+    /// 首次获得主体的单调时刻。
+    start: Instant,
+    /// 宽高与内容共用的过渡曲线。
+    pub blend: Motion,
+}
+impl Default for Takeover {
+    fn default() -> Self {
+        Self {
+            front: None,
+            count: 0,
+            busy: false,
+            failed: false,
+            start: Instant::now(),
+            blend: Motion::new(0., SHAPE),
+        }
+    }
+}
+impl Takeover {
+    /// 退场仅保留绘制，不再接受操作。
+    pub fn active(&self) -> bool {
+        self.count > 0
+    }
+    /// 操作失败时保留实际事件，直到下一次确认成功。
+    pub fn failed(&mut self) {
+        self.busy = false;
+        self.failed = true;
+    }
+    /// 相同队首刷新不重播动画。多个同刻提醒依次独立处理。
+    pub fn replace(&mut self, alerts: Vec<Alert>) {
+        self.count = alerts.len();
+        self.busy = false;
+        self.failed = false;
+        if let Some(first) = alerts.into_iter().next() {
+            if self.front.as_ref().map(|a| a.token) != Some(first.token) {
+                self.start = Instant::now()
+            }
+            self.front = Some(first);
+        }
+        self.blend
+            .target(if self.active() { 1. } else { 0. }, Instant::now());
+    }
+    /// 三圈后呼吸采用低频采样，静止时不持续申请帧。
+    pub fn sweeping(&self, now: Instant) -> bool {
+        self.active() && now.duration_since(self.start) < motion::SWEEP
+    }
+}
+impl Island {
+    /// 托盘临时隐私优先，重启自动恢复配置。编辑中的原文始终由用户主动查看。
+    pub fn toggle_privacy(&mut self, cx: &mut Context<Self>) -> bool {
+        self.private = !self.private;
+        self.alarms.sampled = None;
+        self.hide_preview();
+        cx.notify();
+        self.private
+    }
+    /// 演示或临时隐私模式下不生成标签预览。
+    pub(crate) fn privacy(&self) -> Privacy {
+        if self.private || self.quiet {
+            Privacy::Strict
+        } else {
+            self.prefs.privacy
+        }
+    }
+    /// 统一判断区域优先级。主动聚焦不阻挡重要提醒。
+    pub(crate) fn allows(&self, surface: Surface) -> bool {
+        Policy {
+            visible: self.presented,
+            takeover: self.alert.active(),
+            occupied: self.interaction.expanded,
+            quiet: self.quiet,
+        }
+        .allows(surface)
+    }
+    /// 操作始终绑定点击时看到的那一次提醒，提交成功后由事件更新界面。
+    fn respond(&mut self, key: Token, response: Response, cx: &mut Context<Self>) {
+        if self.alert.busy
+            || !self.alert.active()
+            || self.alert.front.as_ref().map(|a| a.token) != Some(key)
+        {
+            return;
+        }
+        self.alert.busy = true;
+        if self.actions.send(Action::Respond(key, response)).is_err() {
+            self.alert.failed();
+        }
+        cx.notify()
+    }
+    /// 主体和边缘共用一条时间轴，减少动态效果时只画静态轮廓。
+    pub(crate) fn alert_face(&self, now: Instant, blend: f32, cx: &mut Context<Self>) -> gpui::Div {
+        let Some(item) = self.alert.front.as_ref() else {
+            return div();
+        };
+        let key = item.token;
+        let (sweep, pulse) = motion::reminder_phase(
+            now.duration_since(self.alert.start),
+            self.reduced || self.quiet,
+        );
+        let label = self.privacy().label(&item.label);
+        let title = if self.alert.failed {
+            "操作失败，请重试"
+        } else if label.is_empty() {
+            "闹钟"
+        } else {
+            label
+        };
+        let count = self.alert.count;
+        let control = |id, title, action, accent, cx: &mut Context<Self>| {
+            components::button(id, title, accent)
+                .px(px(10.))
+                .h(px(26.))
+                .on_click(cx.listener(move |this, _, _, cx| this.respond(key, action, cx)))
+        };
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .opacity(blend)
+            .when(self.allows(Surface::Indicator), |d| {
+                d.child(surface::progress(
+                    1.,
+                    0xffaf4500 | (pulse * 255.) as u32,
+                    1.5,
+                ))
+            })
+            .when_some(sweep, |mut d, position| {
+                for i in 0..8 {
+                    d = d.child(surface::arc(
+                        position - 0.24 + i as f32 * 0.03,
+                        0.031,
+                        0xffba5700 | (36 + i * 29),
+                        1.9,
+                    ));
+                }
+                d
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .px(px(13.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .opacity(((blend - 0.42) / 0.58).clamp(0., 1.))
+                    .child(surface::bell(if self.reduced || self.quiet {
+                        0.
+                    } else {
+                        motion::swing(Duration::from_millis(
+                            (now.duration_since(self.alert.start).as_millis() % 5000) as u64,
+                        ))
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(crate::theme::text(15.))
+                            .child(item.time.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_color(rgb(0xc4c4ca))
+                            .text_size(crate::theme::text(11.))
+                            .child(title.to_owned()),
+                    )
+                    .when(count > 1, |d| {
+                        d.child(
+                            div()
+                                .text_size(crate::theme::text(10.))
+                                .text_color(rgb(0xffba57))
+                                .child(format!("+{}", count - 1)),
+                        )
+                    })
+                    .child(control("snooze", "稍后", Response::Snooze, false, cx))
+                    .child(control("stop-alarm", "停止", Response::Stop, true, cx)),
+            )
+            .when(
+                self.alert.busy || blend < 0.85 || !self.alert.active(),
+                |d| d.child(div().absolute().left_0().top_0().size_full().occlude()),
+            )
+    }
+}
