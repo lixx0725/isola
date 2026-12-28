@@ -1,5 +1,5 @@
 //! 和风响应边界。成功的空预警列表可以清空旧预警，请求失败不得清空。
-use isola_core::weather::{Forecast, Warning};
+use isola_core::weather::{Day, Forecast, Hour, Sample, Warning};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -196,41 +196,82 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
         Feed::Current => {
             let temperature = temp(&v["temperature"])?;
             let text = condition(v)?;
+            let observed = stamp(&v["validTime"])?;
+            if observed < f.observed || observed > now + 300 {
+                return None;
+            }
+            let precip = &v["precipitation"];
+            let measure = |key: &str, unit: &str| {
+                let item = &precip[key];
+                (item["unit"] == unit)
+                    .then(|| number(&item["value"]))
+                    .flatten()
+                    .filter(|n| *n >= 0.)
+            };
+            f.amount = measure("amount", "mm");
+            f.intensity = measure("intensity", "mm/h");
+            f.wet = matches!(
+                precip["type"].as_str(),
+                Some("rain" | "snow" | "mixed" | "ice")
+            ) || f.intensity.is_some_and(|n| n > 0.)
+                || text.contains(['雨', '雪']);
+            f.night = v["validTime"]
+                .as_str()
+                .and_then(|s| s.get(11..13)?.parse::<u8>().ok())
+                .is_some_and(|h| !(6..18).contains(&h));
+            f.wind = v["wind"]["scale"]
+                .as_u64()
+                .map(|n| format!("{n} 级"))
+                .unwrap_or_default();
             f.temperature = Some(temperature);
             f.condition = text.into();
-            f.observed = stamp(&v["validTime"]).unwrap_or(now);
+            f.observed = observed;
             f.feels = temp(&v["feelsLike"]);
             f.humidity = number(&v["humidity"]).map(|n| (100. * n).round() as u8);
         }
-        Feed::Hourly | Feed::Daily => {
-            let hours = feed == Feed::Hourly;
-            let rows = v[if hours { "hours" } else { "days" }]
+        Feed::Hourly => {
+            let hours: Vec<_> = v["hours"]
                 .as_array()?
                 .iter()
-                .take(if hours { 6 } else { 7 })
-                .filter_map(|row| {
-                    if hours {
-                        Some(format!(
-                            "{}　{}　{}°",
-                            row["forecastTime"].as_str()?.get(11..16)?,
-                            condition(row)?,
-                            temp(&row["temperature"])?
-                        ))
-                    } else {
-                        Some(format!(
-                            "{}　　 {}　　 {}° / {}°",
-                            row["forecastStartTime"].as_str()?.get(5..10)?,
-                            condition(&row["daytime"]).or_else(|| condition(&row["nighttime"]))?,
-                            temp(&row["temperatureMin"])?,
-                            temp(&row["temperatureMax"])?
-                        ))
+                .filter_map(|r| {
+                    let at = stamp(&r["forecastTime"])?;
+                    if at < now - 3600 {
+                        return None;
                     }
+                    Some(Hour {
+                        at,
+                        label: r["forecastTime"].as_str()?.get(11..16)?.into(),
+                        text: condition(r)?.into(),
+                        temp: temp(&r["temperature"])?,
+                    })
                 })
-                .collect::<Vec<_>>();
-            if rows.is_empty() {
+                .take(8)
+                .collect();
+            if hours.is_empty() {
                 return None;
             }
-            if hours { f.hours = rows } else { f.days = rows }
+            f.hours = hours;
+        }
+        Feed::Daily => {
+            let days: Vec<_> = v["days"]
+                .as_array()?
+                .iter()
+                .take(7)
+                .filter_map(|r| {
+                    Some(Day {
+                        label: r["forecastStartTime"].as_str()?.get(5..10)?.into(),
+                        text: condition(&r["daytime"])
+                            .or_else(|| condition(&r["nighttime"]))?
+                            .into(),
+                        low: temp(&r["temperatureMin"])?,
+                        high: temp(&r["temperatureMax"])?,
+                    })
+                })
+                .collect();
+            if days.is_empty() {
+                return None;
+            }
+            f.days = days;
         }
         Feed::Alerts => {
             let list = if v["metadata"]["zeroResult"] == true {
@@ -250,18 +291,32 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
             f.alerts = warnings;
         }
         Feed::Rain => {
-            let rows = v["minutely"].as_array()?;
-            f.rain = rows.windows(2).find_map(|pair| {
-                let a = &pair[0];
-                let at = stamp(&a["fxTime"])?;
-                if at <= now - 300
-                    || number(&a["precip"])? <= 0.
-                    || number(&pair[1]["precip"])? <= 0.
-                {
-                    return None;
-                }
-                Some((at, if a["type"] == "snow" { "雪" } else { "雨" }.to_owned()))
-            });
+            let issued = stamp(&v["updateTime"])?;
+            if issued < f.issued || issued > now + 300 || issued <= now - 900 {
+                return None;
+            }
+            let samples = v["minutely"]
+                .as_array()?
+                .iter()
+                .take(24)
+                .map(|r| {
+                    Some(Sample {
+                        at: stamp(&r["fxTime"])?,
+                        mm: number(&r["precip"]).filter(|n| *n >= 0.)?,
+                        snow: r["type"] == "snow",
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if samples.len() < 2
+                || samples.windows(2).any(|a| a[1].at - a[0].at != 300)
+                || samples.last()?.at <= now
+                || samples[0].at > now + 900
+            {
+                return None;
+            }
+            f.samples = samples;
+            f.issued = issued;
+            f.rain_until = issued + 900;
         }
     }
     f.credits[index] = [
@@ -298,7 +353,7 @@ mod tests {
             &mut f,
             Feed::Current,
             0,
-            &json!({"temperature":{"value":4.7},"condition":{"text":"晴"},"humidity":0.4}),
+            &json!({"validTime":"1970-01-01T00:00:01Z","temperature":{"value":4.7},"condition":{"text":"晴"},"humidity":0.4}),
             1,
         )
         .unwrap();
@@ -311,7 +366,7 @@ mod tests {
             .parse::<jiff::Timestamp>()
             .unwrap()
             .as_second();
-        apply(&mut f,Feed::Rain,4,&json!({"minutely":[{"fxTime":"2026-01-01T12:00Z","precip":"0.1","type":"snow"},{"precip":"0.2"}]}),at-600).unwrap();
+        apply(&mut f,Feed::Rain,4,&json!({"updateTime":"2026-01-01T11:50Z","minutely":[{"fxTime":"2026-01-01T12:00Z","precip":"0.1","type":"snow"},{"precip":"0.2","fxTime":"2026-01-01T12:05Z"}]}),at-600).unwrap();
         assert_eq!(f.summary(at - 600), "约 10 分钟后有雪");
     }
     #[test]
@@ -332,5 +387,58 @@ mod tests {
         )
         .unwrap();
         assert!(f.alerts.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod precipitation_tests {
+    use super::*;
+    use serde_json::json;
+    /// 使用确定的观测时间，实况和五分钟趋势相互独立。
+    fn instant() -> i64 {
+        "2026-12-28T10:00+08:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second()
+    }
+    fn series(values: &[f64]) -> Value {
+        let samples:Vec<_>=values.iter().enumerate().map(|(i,mm)|json!({"fxTime":format!("2026-12-28T10:{:02}+08:00",i*5),"precip":mm,"type":"rain"})).collect();
+        json!({"updateTime":"2026-12-28T10:00+08:00","minutely":samples})
+    }
+    #[test]
+    fn rainfall_and_end_time() {
+        let mut f = Forecast::default();
+        let now = instant();
+        let raw = json!({"validTime":"2026-12-28T10:00+08:00","temperature":{"value":12},"condition":{"text":"小雨"},"precipitation":{"type":"rain","intensity":{"value":2.4,"unit":"mm/h"},"amount":{"value":1.8,"unit":"mm"}}});
+        apply(&mut f, Feed::Current, 0, &raw, now).unwrap();
+        assert_eq!(f.amount, Some(1.8));
+        assert_eq!(f.intensity, Some(2.4));
+        apply(&mut f, Feed::Rain, 4, &series(&[0.1, 0.2, 0., 0.]), now).unwrap();
+        assert!(f.upcoming(now, 30).is_none());
+        assert_eq!(f.summary(now), "小雨　约 10 分钟后停");
+        assert_eq!(f.summary(now + 540), "小雨　即将停止");
+        assert_eq!(f.summary(now + 900), "小雨　2.4 mm/h");
+    }
+    #[test]
+    fn stale_or_incomplete_forecasts_never_trigger() {
+        let mut f = Forecast::default();
+        let now = instant();
+        apply(&mut f, Feed::Rain, 4, &series(&[0., 0.3, 0., 0.]), now).unwrap();
+        assert!(f.upcoming(now, 30).is_none());
+        let mut broken = series(&[0., 0.1, 0.3]);
+        broken["minutely"][1]["fxTime"] = Value::Null;
+        assert!(apply(&mut f, Feed::Rain, 4, &broken, now).is_none());
+        assert!(apply(&mut f, Feed::Rain, 4, &series(&[0., 0.1, 0.3]), now + 950).is_none());
+        assert!(f.remaining(now + 950).is_empty());
+    }
+    #[test]
+    fn lead_time_counts_down_without_requests() {
+        let mut f = Forecast::default();
+        let now = instant();
+        apply(&mut f, Feed::Rain, 4, &series(&[0., 0., 0., 0.2, 0.3]), now).unwrap();
+        assert!(f.upcoming(now, 10).is_none());
+        assert_eq!(f.summary(now), "约 15 分钟后有雨");
+        assert_eq!(f.summary(now + 360), "约 9 分钟后有雨");
+        assert!(f.upcoming(now + 900, 30).is_none());
     }
 }

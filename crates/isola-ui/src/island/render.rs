@@ -5,6 +5,9 @@ impl Render for Island {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = Instant::now();
         self.blink(cx);
+        if self.weather_old.is_some() && !self.weather_motion.running(frame) {
+            self.weather_old = None;
+        }
         let local = jiff::ZonedDateTime::now();
         if self
             .policy_at
@@ -70,7 +73,16 @@ impl Render for Island {
         } else {
             page
         };
-        self.month.target(if month { 1. } else { 0. }, frame);
+        self.month.target(
+            if month {
+                1.
+            } else if page == Weather {
+                (WEATHER_HEIGHT - PANEL) / (MONTH - PANEL)
+            } else {
+                0.
+            },
+            frame,
+        );
         if self.reduced || self.panel.sample(frame) == 0. {
             self.month.finish();
         }

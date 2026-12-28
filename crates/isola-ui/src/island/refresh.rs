@@ -48,11 +48,10 @@ impl Island {
             self.weather = Default::default();
             self.weather_tab = 0;
         }
-        if !next.weather.alert.enabled {
-            self.weather.alerts.clear();
-        }
-        if !next.weather.precipitation.enabled {
-            self.weather.rain = None;
+        self.weather.restrict(&next.weather);
+        if old.weather != next.weather {
+            self.weather_old = None;
+            self.weather_point = None;
         }
         self.prefs = next;
         if !self.weather_visible() {

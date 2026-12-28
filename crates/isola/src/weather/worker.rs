@@ -18,6 +18,8 @@ use std::{
 pub enum Request {
     /// 最新配置。
     Apply(WeatherSettings),
+    /// 打开面板时只检查过期数据。
+    Inspect,
     /// 面板刷新。
     Refresh,
     /// CLI 通知，检查一次性标志。
@@ -46,6 +48,10 @@ struct Worker {
     retry: i64,
     /// 每种数据最多接受一个待执行刷新请求。
     forced: [bool; 5],
+    /// 上一次系统网络提示。
+    offline: bool,
+    /// 遇到服务限流时，全部来源共享的冷却期限。
+    backoff: i64,
     /// 当前快照和请求记录。
     cache: Cache,
     /// 投递给主线程。
@@ -62,15 +68,11 @@ impl Worker {
             self.cache.forecast.location = p.location.clone();
         }
         self.retry = 0;
-        if !p.alert.enabled {
-            self.cache.forecast.alerts.clear()
-        }
-        if !p.precipitation.enabled {
-            self.cache.forecast.rain = None
-        }
-        for (i, (_, minutes)) in schedule(&p).into_iter().enumerate() {
+        self.cache.forecast.restrict(&p);
+        for (i, (_, minutes)) in schedule(&p, false).into_iter().enumerate() {
             if minutes == 0 {
                 self.cache.failed[i] = 0;
+                self.cache.forecast.expiry[i] = 0;
                 self.cache.updated[i] = 0;
                 self.cache.forecast.credits[i].clear()
             }
@@ -84,7 +86,8 @@ impl Worker {
         self.prefs.enabled && !self.prefs.location.is_empty()
     }
     fn publish(&mut self, notify: bool) {
-        self.cache.forecast.stale = self.retry > 0 || self.cache.failed.iter().any(|v| *v > 0);
+        self.cache.forecast.stale =
+            self.offline || self.retry > 0 || self.cache.failed.iter().any(|v| *v > 0);
         let _ = self
             .out
             .send_blocking((self.cache.forecast.clone(), notify));
@@ -109,9 +112,7 @@ impl Worker {
         let file = self.dir.join("location.json");
         let q = &self.prefs.location;
         self.place = read::<Place>(&file).filter(|p| &p.query == q).or_else(|| {
-            let p = Client::new(&self.dir, self.prefs.monthly_limit)
-                .lookup(q)
-                .ok()?;
+            let p = Client::new(&self.dir, &self.prefs).lookup(q).ok()?;
             save(&file, &p);
             Some(p)
         });
@@ -130,7 +131,24 @@ impl Worker {
             return Duration::from_secs(86400);
         }
         let now = jiff::Timestamp::now().as_second();
-        let idle = Duration::from_secs(30);
+        let idle = Duration::from_secs(15);
+        if isola_platform::availability::offline() {
+            if !self.offline {
+                self.offline = true;
+                self.publish(false);
+            }
+            return idle;
+        }
+        if self.offline {
+            self.offline = false;
+            self.retry = 0;
+            self.cache.failed.fill(0);
+            self.publish(false);
+        }
+        if now < self.backoff {
+            return idle;
+        }
+        let locked = isola_platform::availability::locked();
         if now < self.retry {
             return idle;
         }
@@ -138,27 +156,46 @@ impl Worker {
             self.locate(now);
             return Duration::ZERO;
         };
-        for (i, (feed, minutes)) in schedule(&self.prefs).into_iter().enumerate() {
+        let plan = schedule(&self.prefs, locked);
+        // 先检查预警、降水和实况，索引仍与原有磁盘格式一致。
+        for i in [3, 4, 0, 1, 2] {
+            let (feed, minutes) = plan[i];
             let force = std::mem::take(&mut self.forced[i]);
-            if !self.cache.due(i, minutes, now, force) {
+            // 过期时提前复核，锁屏时仍优先使用低频计划。
+            let expired = self.cache.forecast.expiry[i] > 0 && now >= self.cache.forecast.expiry[i];
+            let interval = if expired && !locked {
+                minutes.min(5)
+            } else {
+                minutes
+            };
+            if locked
+                && now - self.cache.updated[i].max(self.cache.failed[i]) < i64::from(minutes) * 60
+            {
                 continue;
             }
-            let client = Client::new(&self.dir, self.prefs.monthly_limit);
-            let ok = client
-                .get(&feed.path(loc), None)
+            if !self.cache.due(i, interval, now, force) {
+                continue;
+            }
+            let client = Client::new(&self.dir, &self.prefs);
+            let result = client.get(&feed.path(loc), None);
+            if matches!(&result, Err(super::client::Failure::Limited)) {
+                self.backoff = now + 900;
+            }
+            let ok = result
                 .ok()
                 .and_then(|v| data::apply(&mut self.cache.forecast, feed, i, &v, now))
                 .is_some();
             if ok {
-                self.cache.updated[i] = now;
-                self.cache.failed[i] = 0;
+                self.cache
+                    .received(feed, i, now, schedule(&self.prefs, false)[i].1);
             } else {
                 self.cache.failed[i] = now;
                 tracing::warn!(target:"weather",?feed,"Weather update failed");
             }
-            let notify = ok
+            let notify = !locked
+                && ok
                 && matches!(feed, data::Feed::Alerts | data::Feed::Rain)
-                && self.cache.notify(now);
+                && self.cache.notify(now, feed, &self.prefs);
             self.publish(notify);
             save(&self.dir.join("cache.json"), &self.cache);
             return Duration::ZERO;
@@ -180,6 +217,8 @@ pub fn start(
             place: None,
             retry: 0,
             forced: [false; 5],
+            offline: false,
+            backoff: 0,
             prefs: Default::default(),
             cache: Default::default(),
         };

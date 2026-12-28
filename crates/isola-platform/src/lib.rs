@@ -17,3 +17,6 @@ pub use desktop::{Desktop, DesktopAction, Tray, notify_preferences, show_window}
 
 #[cfg(windows)]
 pub mod vault;
+
+#[cfg(windows)]
+pub mod availability;

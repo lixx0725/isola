@@ -9,64 +9,52 @@ pub use client::{Operation, prepare, run};
 #[cfg(windows)]
 pub use worker::{Request, start};
 
-use crate::settings;
+mod budget;
+use budget::reserve;
 use data::Feed;
 use isola_core::config::weather::WeatherSettings;
 use isola_core::weather::Forecast;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
-
-/// 本机所有进程共用月份与计数。
-#[derive(Serialize, Deserialize)]
-struct Usage {
-    /// 本地年月。
-    month: i32,
-    /// 本月已预留的请求次数。
-    count: u32,
-}
-/// 先计数再发请求，跨进程锁独立于被原子替换的数据文件。损坏时停止请求。
-fn reserve(dir: &Path, limit: u32, month: i32) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let guard = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("requests.lock"))?;
-    guard.lock()?;
-    let path = dir.join("usage.json");
-    let mut usage: Usage = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Usage { month, count: 0 },
-        Err(e) => return Err(e),
-    };
-    if month > usage.month {
-        usage = Usage { month, count: 0 }
-    }
-    if usage.count >= limit {
-        return Err(io::Error::other("Local weather request limit reached"));
-    }
-    usage.count += 1;
-    settings::write(&path, &serde_json::to_string(&usage)?, false)
-}
-
+#[cfg(test)]
+use std::fs;
 /// 顺序与缓存的时间戳、署名一一对应，零间隔表示关闭。
-fn schedule(p: &WeatherSettings) -> [(Feed, u32); 5] {
+fn schedule(p: &WeatherSettings, locked: bool) -> [(Feed, u32); 5] {
     [
-        (Feed::Current, p.current_minutes),
-        (Feed::Hourly, p.hourly_minutes),
-        (Feed::Daily, p.daily_minutes),
+        (
+            Feed::Current,
+            if locked {
+                p.current_minutes.max(60)
+            } else {
+                p.current_minutes
+            },
+        ),
+        (
+            Feed::Hourly,
+            if p.hourly.enabled && !locked {
+                p.hourly_minutes
+            } else {
+                0
+            },
+        ),
+        (
+            Feed::Daily,
+            if p.daily.enabled && !locked {
+                p.daily_minutes
+            } else {
+                0
+            },
+        ),
         (
             Feed::Alerts,
             if p.alert.enabled {
-                p.alert.interval_minutes
+                p.alert.interval_minutes.max(if locked { 15 } else { 0 })
             } else {
                 0
             },
         ),
         (
             Feed::Rain,
-            if p.precipitation.enabled {
+            if p.precipitation.enabled && !locked {
                 p.precipitation.interval_minutes
             } else {
                 0
@@ -92,20 +80,35 @@ impl Cache {
     /// 断网时保留上一次数据，失败后至少等待五分钟。
     fn due(&self, i: usize, minutes: u32, now: i64, force: bool) -> bool {
         let last = self.updated[i].max(self.failed[i]);
-        minutes > 0
-            && (last == 0
-                || last > now
-                || now - last
-                    >= if force {
-                        30
-                    } else if self.failed[i] > 0 {
-                        300
-                    } else {
-                        i64::from(minutes) * 60
-                    })
+        if minutes == 0 {
+            return false;
+        }
+        if last == 0 || last > now {
+            return true;
+        }
+        let wait = if force {
+            30
+        } else if self.failed[i] > 0 {
+            300
+        } else {
+            i64::from(minutes) * 60
+        };
+        now - last >= wait
+    }
+    /// 将服务发布时间与客户端成功获取时间分别用于判断新鲜度。
+    fn received(&mut self, feed: Feed, i: usize, now: i64, minutes: u32) {
+        let ttl = i64::from(minutes) * 60;
+        let f = &mut self.forecast;
+        f.expiry[i] = match feed {
+            Feed::Current => now.min(f.observed) + ttl + 900,
+            Feed::Rain => f.rain_until.min(now + ttl + 300),
+            _ => now + ttl + 60,
+        };
+        self.updated[i] = now;
+        self.failed[i] = 0;
     }
     /// 仅在新预警、等级上升或降水即将开始时提示。
-    fn notify(&mut self, now: i64) -> bool {
+    fn notify(&mut self, now: i64, feed: Feed, p: &WeatherSettings) -> bool {
         self.warned.retain(|id, _| {
             self.forecast
                 .alerts
@@ -113,6 +116,9 @@ impl Cache {
                 .any(|w| w.origin == *id && w.expires > now)
         });
         if let Some(w) = self.forecast.primary(now) {
+            if feed != Feed::Alerts || !p.alert.notify {
+                return false;
+            }
             if self
                 .warned
                 .get(&w.origin)
@@ -123,11 +129,12 @@ impl Cache {
             self.warned.insert(w.origin.clone(), w.rank);
             return true;
         }
-        if self
-            .forecast
-            .rain
-            .as_ref()
-            .is_some_and(|(at, _)| (1..=1800).contains(&(at - now)))
+        if feed == Feed::Rain
+            && p.precipitation.notify
+            && self
+                .forecast
+                .upcoming(now, p.precipitation.advance_minutes)
+                .is_some()
             && (self.rain_notice == 0 || now - self.rain_notice >= 3600)
         {
             self.rain_notice = now;
@@ -149,30 +156,89 @@ mod tests {
         ] {
             let v = serde_json::json!({"alerts":[{"id":id,"messageType":{"supersedes":[old]},"color":{"code":color}}]});
             data::apply(&mut c.forecast, Feed::Alerts, 3, &v, 100).unwrap();
-            assert_eq!(c.notify(101), show);
+            assert_eq!(
+                c.notify(101, Feed::Alerts, &WeatherSettings::default()),
+                show
+            );
             c = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
-            assert!(!c.notify(102));
+            assert!(!c.notify(102, Feed::Alerts, &WeatherSettings::default()));
         }
         assert!(c.forecast.primary(3701).is_none());
     }
     #[test]
     fn budget_and_rollover() {
         let d = tempfile::tempdir().unwrap();
-        reserve(d.path(), 1, 202612).unwrap();
-        assert!(reserve(d.path(), 1, 202612).is_err());
-        reserve(d.path(), 1, 202701).unwrap();
+        reserve(d.path(), 1, 1, 20261201).unwrap();
+        assert!(reserve(d.path(), 1, 1, 20261201).is_err());
+        reserve(d.path(), 1, 1, 20270101).unwrap();
         fs::write(d.path().join("usage.json"), "broken").unwrap();
-        assert!(reserve(d.path(), 10, 202701).is_err());
+        assert!(reserve(d.path(), 10, 10, 20270101).is_err());
     }
     #[test]
     fn independent_intervals() {
         let mut c = Cache::default();
         c.updated[0] = 100;
-        assert!(!c.due(0, schedule(&WeatherSettings::default())[0].1, 500, false));
+        assert!(!c.due(
+            0,
+            schedule(&WeatherSettings::default(), false)[0].1,
+            500,
+            false
+        ));
         assert!(c.due(0, 20, 500, true));
         assert!(!c.due(0, 0, 500, true));
-        c.forecast.rain = Some((900, "雨".into()));
-        assert!(c.notify(500));
-        assert!(!c.notify(550));
+        let mut p = WeatherSettings::default();
+        c.forecast.rain_until = 1200;
+        c.forecast.samples = [900, 1200]
+            .map(|at| isola_core::weather::Sample {
+                at,
+                mm: 0.2,
+                snow: false,
+            })
+            .to_vec();
+        p.precipitation.notify = false;
+        assert!(!c.notify(450, Feed::Rain, &p));
+        p.precipitation.notify = true;
+        assert!(c.notify(500, Feed::Rain, &p));
+        assert!(!c.notify(550, Feed::Rain, &p));
+    }
+    #[test]
+    fn expiry_and_reconnection() {
+        let mut c = Cache::default();
+        c.forecast.observed = 100;
+        c.received(Feed::Current, 0, 200, 15);
+        assert!(!c.forecast.cached(300));
+        assert!(c.forecast.cached(1900));
+        assert!(!c.due(0, 15, 229, true));
+        assert!(c.due(0, 15, 230, true));
+        c.failed[0] = 1500;
+        assert!(!c.due(0, 15, 1650, false));
+        c.failed.fill(0);
+        assert!(c.due(0, 15, 1650, false));
+    }
+    #[test]
+    fn legacy_budget_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("usage.json"),
+            r#"{"month":202612,"count":19999}"#,
+        )
+        .unwrap();
+        reserve(dir.path(), 20000, 1000, 20261228).unwrap();
+        assert!(reserve(dir.path(), 20000, 1000, 20261229).is_err());
+    }
+    #[test]
+    fn lock_screen_and_limits() {
+        let mut p = WeatherSettings::default();
+        assert_eq!(schedule(&p, false).map(|r| r.1), [15, 30, 180, 5, 5]);
+        assert_eq!(schedule(&p, true).map(|r| r.1), [60, 0, 0, 15, 0]);
+        p.hourly.enabled = false;
+        assert_eq!(schedule(&p, false)[1].1, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let use_one = |day| reserve(dir.path(), 2, 1, day);
+        use_one(20261201).unwrap();
+        assert!(use_one(20261201).is_err());
+        use_one(20261202).unwrap();
+        assert!(use_one(20261203).is_err());
+        use_one(20270101).unwrap();
     }
 }

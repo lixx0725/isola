@@ -114,6 +114,11 @@ impl Island {
             return;
         } else {
             self.interaction.click(page);
+            if page == Weather && self.interaction.expanded {
+                self.weather_tab = 0;
+                self.weather_point = None;
+                (self.refresh_weather)(false);
+            }
             if page == Calendar && self.interaction.expanded {
                 self.calendar.home();
             }

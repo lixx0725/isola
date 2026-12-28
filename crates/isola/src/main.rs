@@ -137,8 +137,12 @@ fn main() {
                 isola_ui::Island::new(
                     isola_ui::Services {
                         client,
-                        refresh_weather: Box::new(move || {
-                            let _ = button.send(weather::Request::Refresh);
+                        refresh_weather: Box::new(move |manual| {
+                            let _ = button.send(if manual {
+                                weather::Request::Refresh
+                            } else {
+                                weather::Request::Inspect
+                            });
                         }),
                         holidays,
                         animations: isola_platform::animations_enabled,

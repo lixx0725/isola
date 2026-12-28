@@ -8,6 +8,26 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather")]
 pub struct WeatherSettings {
+    /// 天气指数（预留）偏好。
+    #[setting(group)]
+    #[garde(dive)]
+    pub indices: IndicesSettings,
+    /// 空气质量（预留）偏好。
+    #[setting(group)]
+    #[garde(dive)]
+    pub air_quality: AirSettings,
+    /// 每日预报偏好。
+    #[setting(group)]
+    #[garde(dive)]
+    pub daily: DailySettings,
+    /// 逐小时预报偏好。
+    #[setting(group)]
+    #[garde(dive)]
+    pub hourly: HourlySettings,
+    /// 本机每日请求上限。
+    #[setting(id=WeatherDailyLimit,title="本机每日请求上限",editor=Editor::Number(1,50000,"requests"),alias="")]
+    #[garde(range(min = 1, max = 50000))]
+    pub daily_limit: u32,
     /// 启用天气。
     #[setting(id=WeatherEnabled,title="启用天气",editor=Editor::Switch,alias="wea.enabled")]
     #[garde(skip)]
@@ -52,13 +72,18 @@ pub struct WeatherSettings {
 impl Default for WeatherSettings {
     fn default() -> Self {
         Self {
+            indices: Default::default(),
+            air_quality: Default::default(),
+            daily: Default::default(),
+            hourly: Default::default(),
+            daily_limit: 1000,
             enabled: false,
             location: String::new(),
             visible: true,
             preview: true,
-            monthly_limit: 20000,
-            current_minutes: 20,
-            hourly_minutes: 60,
+            monthly_limit: 30000,
+            current_minutes: 15,
+            hourly_minutes: 30,
             daily_minutes: 180,
             alert: Default::default(),
             precipitation: Default::default(),
@@ -72,6 +97,10 @@ impl Default for WeatherSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather.alert")]
 pub struct AlertSettings {
+    /// 主动提示预警。
+    #[setting(id=WeatherAlertNotify,title="主动提示预警",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub notify: bool,
     /// 气象预警。
     #[setting(id=WeatherAlertEnabled,title="气象预警",editor=Editor::Switch,alias="wea.alert")]
     #[garde(skip)]
@@ -84,6 +113,7 @@ pub struct AlertSettings {
 impl Default for AlertSettings {
     fn default() -> Self {
         Self {
+            notify: true,
             enabled: true,
             interval_minutes: 5,
         }
@@ -96,6 +126,14 @@ impl Default for AlertSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather.precipitation")]
 pub struct RainSettings {
+    /// 降水提前提醒分钟数。
+    #[setting(id=WeatherRainAdvanceMinutes,title="降水提前提醒分钟数",editor=Editor::Number(1,60,"minutes"),alias="")]
+    #[garde(range(min = 1, max = 60))]
+    pub advance_minutes: u32,
+    /// 主动提示降水。
+    #[setting(id=WeatherRainNotify,title="主动提示降水",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub notify: bool,
     /// 分钟降水。
     #[setting(id=WeatherPrecipitationEnabled,title="分钟降水",editor=Editor::Switch,alias="wea.rain")]
     #[garde(skip)]
@@ -108,8 +146,84 @@ pub struct RainSettings {
 impl Default for RainSettings {
     fn default() -> Self {
         Self {
+            advance_minutes: 30,
+            notify: true,
             enabled: true,
-            interval_minutes: 15,
+            interval_minutes: 5,
         }
     }
+}
+
+/// 逐小时预报设置。
+#[derive(
+    isola_macros::Settings, garde::Validate, Clone, Debug, Serialize, Deserialize, PartialEq,
+)]
+#[serde(default, deny_unknown_fields)]
+#[settings(path = "weather.hourly")]
+pub struct HourlySettings {
+    /// 逐小时预报。
+    #[setting(id=WeatherHourlyEnabled,title="逐小时预报",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub enabled: bool,
+}
+impl Default for HourlySettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+/// 每日预报设置。
+#[derive(
+    isola_macros::Settings, garde::Validate, Clone, Debug, Serialize, Deserialize, PartialEq,
+)]
+#[serde(default, deny_unknown_fields)]
+#[settings(path = "weather.daily")]
+pub struct DailySettings {
+    /// 每日预报。
+    #[setting(id=WeatherDailyEnabled,title="每日预报",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub enabled: bool,
+}
+impl Default for DailySettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+/// 空气质量（预留）设置。
+#[derive(
+    isola_macros::Settings,
+    garde::Validate,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Default,
+)]
+#[serde(default, deny_unknown_fields)]
+#[settings(path = "weather.air_quality")]
+pub struct AirSettings {
+    /// 空气质量（预留）。
+    #[setting(id=WeatherAirEnabled,title="空气质量（预留）",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub enabled: bool,
+}
+
+/// 天气指数（预留）设置。
+#[derive(
+    isola_macros::Settings,
+    garde::Validate,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Default,
+)]
+#[serde(default, deny_unknown_fields)]
+#[settings(path = "weather.indices")]
+pub struct IndicesSettings {
+    /// 天气指数（预留）。
+    #[setting(id=WeatherIndicesEnabled,title="天气指数（预留）",editor=Editor::Switch,alias="")]
+    #[garde(skip)]
+    pub enabled: bool,
 }

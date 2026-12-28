@@ -28,3 +28,5 @@ Settings 派生读取字段属性，生成按稳定 ID 访问的描述表。编�
 ## 天气边界
 
 宿主 weather/client 管理认证与网络，weather/data 转换响应，weather/worker 串行轮询。CLI 和后台共用带文件锁的本机计数。更新通过通道进入 GPUI，视图按地点过滤旧结果。缓存为 data/weather 下的本地文件，SQLite 仅新增闹钟班休迁移。平台 vault 只管理当前用户的 Isola/QWeather/v1 凭据。日志禁止输出 URL、身份、坐标、响应正文或私钥路径。
+
+计数与锁位于 weather/budget，旧计数文件保留月累计。Windows availability 只读当前会话和网络连接提示，天气启用时后台每 15 秒检查一次。常驻线程以最新偏好调整间隔。网络限流 HTTP 429 后暂停后台天气数据请求 15 分钟。UI 的 weather/icon 和 weather/chart 单独负责图形绘制，时效与降水判定放在核心快照。

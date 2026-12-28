@@ -25,48 +25,11 @@ fn triangle(color: u32) -> impl IntoElement {
     )
     .size(px(16.))
 }
-/// 小尺寸图形直接用圆角图层构成，避免依赖系统表情字体。
-fn symbol(text: &str) -> Div {
-    let dot = |x, y, w, h, c| {
-        div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w))
-            .h(px(h))
-            .rounded_full()
-            .bg(rgb(c))
-    };
-    let wet = text.contains(['雨', '雪']);
-    let color = if wet { 0xb1c9e5 } else { 0xe0eafb };
-    div()
-        .relative()
-        .w(px(18.))
-        .h(px(17.))
-        .flex_none()
-        .when(text.contains('晴') || text.contains("多云"), |d| {
-            d.child(dot(1., 1., 10., 10., 0xffc14e))
-        })
-        .when(text != "晴", |d| {
-            d.child(dot(2., 8., 15., 6., color))
-                .child(dot(5., 4., 9., 9., color))
-        })
-        .when(wet, |d| {
-            d.children([5., 9., 13.].map(|x| {
-                dot(
-                    x,
-                    15.,
-                    1.6,
-                    2.,
-                    if text.contains('雪') {
-                        0xffffff
-                    } else {
-                        0x6cb5ff
-                    },
-                )
-            }))
-        })
-}
+mod chart;
+mod icon;
+use icon::symbol;
+/// 辅助文字沿用时间页的中性灰。
+const DIM: u32 = 0xa4a4ac;
 fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
@@ -82,14 +45,31 @@ impl Island {
         if !p.enabled || p.location != f.location {
             return;
         }
-        if !p.alert.enabled {
-            f.alerts.clear()
-        }
-        if !p.precipitation.enabled {
-            f.rain = None
+        f.restrict(p);
+        if self.weather.condition != f.condition
+            || self.weather.night != f.night
+            || self.weather.samples != f.samples
+        {
+            self.weather_old = Some(std::mem::take(&mut self.weather));
+            self.weather_motion = Motion::new(0., FEEDBACK);
+            self.weather_motion.target(1., Instant::now());
+            if self.reduced || self.quiet {
+                self.weather_motion.finish()
+            }
+            self.weather_point = None;
         }
         self.weather = f;
         if notify
+            && (if self.weather.primary(now()).is_some() {
+                p.alert.enabled && p.alert.notify
+            } else {
+                p.precipitation.enabled
+                    && p.precipitation.notify
+                    && self
+                        .weather
+                        .upcoming(now(), p.precipitation.advance_minutes)
+                        .is_some()
+            })
             && self.weather_visible()
             && self.allows(Surface::Banner)
             && !self.preview
@@ -126,9 +106,20 @@ impl Island {
         row = if let Some(w) = f.primary(now()) {
             row.child(triangle(w.color))
         } else {
-            row.child(symbol(&f.condition))
+            let k = self.weather_motion.sample(Instant::now()).clamp(0., 1.);
+            let mut glyph = div().relative().flex_none().size(px(18.));
+            if let Some(old) = &self.weather_old
+                && k < 1.
+            {
+                glyph = glyph.child(
+                    symbol(&old.condition, old.night, 18.)
+                        .absolute()
+                        .opacity(1. - k),
+                )
+            }
+            row.child(glyph.child(symbol(&f.condition, f.night, 18.).absolute().opacity(k)))
         };
-        row.opacity(if f.stale { 0.72 } else { 1. }).child(
+        row.opacity(if f.cached(now()) { 0.72 } else { 1. }).child(
             f.temperature
                 .map_or_else(|| "–°".into(), |t| format!("{t}°")),
         )
@@ -158,19 +149,17 @@ impl Island {
             f.name.clone()
         };
         let stamp = if f.observed > 0 {
-            jiff::Timestamp::from_second(f.observed)
-                .map(|s| {
-                    s.to_zoned_datetime(jiff::tz::TimeZone::system())
-                        .strftime("%H:%M")
-                        .to_string()
-                })
-                .unwrap_or_default()
+            chart::time(f.observed)
+        } else if f.stale {
+            "更新失败".into()
         } else {
-            if f.stale {
-                "更新失败".into()
-            } else {
-                "刷新".into()
-            }
+            "刷新".into()
+        };
+        let warning = f.primary(t);
+        let tab = if self.weather_tab == 3 && warning.is_none() {
+            0
+        } else {
+            self.weather_tab
         };
         let dim = rgb(0xa4a4ac);
         let head = div()
@@ -179,7 +168,32 @@ impl Island {
             .justify_between()
             .h(px(30.))
             .flex_none()
-            .child(div().truncate().text_size(theme::text(14.)).child(city))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .min_w_0()
+                    .child(div().truncate().text_size(theme::text(14.)).child(city))
+                    .when_some(warning, |d, w| {
+                        d.child(
+                            div()
+                                .id("weather-warning")
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(theme::text(11.))
+                                .text_color(rgb(w.color))
+                                .child(triangle(w.color))
+                                .child("预警")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.weather_tab = 3;
+                                    cx.notify()
+                                })),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .id("weather-update")
@@ -192,67 +206,96 @@ impl Island {
                     .hover(|s| s.bg(rgba(0xffffff12)))
                     .child(format!(
                         "{}{stamp}  ↻",
-                        if f.stale && f.observed > 0 {
+                        if f.cached(t) && f.observed > 0 {
                             "缓存 "
                         } else {
                             ""
                         }
                     ))
-                    .on_click(cx.listener(|this, _, _, _| (this.refresh_weather)())),
+                    .on_click(cx.listener(|this, _, _, _| (this.refresh_weather)(true))),
             );
         let mut body = div()
-            .id(("weather-content", self.weather_tab))
+            .id(("weather-content", tab))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .text_size(theme::text(12.))
             .line_height(px(21.));
-        match self.weather_tab {
+        match tab {
             0 => {
                 let mut meta = vec![];
                 if let Some(v) = f.feels {
                     meta.push(format!("体感 {v}°"))
                 }
-                if let Some(v) = f.humidity {
-                    meta.push(format!("湿度 {v}%"))
+                if let Some(day) = f.days.first() {
+                    meta.push(format!("{}° – {}°", day.low, day.high))
                 }
                 body = body
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.))
-                            .h(px(42.))
-                            .child(symbol(&f.condition))
+                            .gap(px(12.))
+                            .h(px(65.))
+                            .child(symbol(&f.condition, f.night, 40.))
                             .child(
-                                div().text_size(theme::text(25.)).child(
-                                    f.temperature
-                                        .map_or_else(|| "–°".into(), |v| format!("{v}°")),
-                                ),
+                                div()
+                                    .text_size(theme::text(32.))
+                                    .line_height(px(44.))
+                                    .child(
+                                        f.temperature
+                                            .map_or_else(|| "–°".into(), |v| format!("{v}°")),
+                                    ),
                             )
-                            .child(f.condition.clone()),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(div().truncate().child(if f.temperature.is_none() {
+                                        "天气暂不可用".into()
+                                    } else {
+                                        f.condition.clone()
+                                    }))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(theme::text(11.))
+                                            .text_color(dim)
+                                            .child(meta.join("　")),
+                                    ),
+                            ),
                     )
-                    .child(div().text_color(dim).child(meta.join("　")));
-                if f.primary(t).is_some()
-                    || f.rain
-                        .as_ref()
-                        .is_some_and(|(at, _)| (1..=1800).contains(&(at - t)))
-                    || f.temperature.is_none()
-                {
-                    body = body.child(self.weather_preview())
-                }
+                    .child(self.trend(t, cx));
             }
-            1 => {
-                if f.hours.is_empty() && f.days.is_empty() {
-                    body = body.child("暂无预报")
+            1 => body = body.child(self.outlook()),
+            2 => {
+                let mut rows = Vec::new();
+                if let Some(v) = f.feels {
+                    rows.push(("体感温度", format!("{v}°")))
                 }
-                for lines in [&f.hours, &f.days] {
-                    body = body.child(
-                        div()
-                            .pb(px(6.))
-                            .children(lines.iter().map(|line| div().child(line.clone()))),
-                    )
+                if let Some(v) = f.humidity {
+                    rows.push(("相对湿度", format!("{v}%")))
                 }
+                if !f.wind.is_empty() {
+                    rows.push(("风力", f.wind.clone()))
+                }
+                if let Some(n) = f.intensity.filter(|n| *n > 0.) {
+                    rows.push(("当前降水强度", format!("{n:.2} mm/h")))
+                }
+                if let Some(n) = f.amount.filter(|n| *n > 0.) {
+                    rows.push(("近一小时降水量", format!("{n:.2} mm")))
+                }
+                if rows.is_empty() {
+                    body = body.child("暂无实况数据")
+                }
+                body = body.children(rows.into_iter().map(|(label, value)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .h(px(27.))
+                        .child(div().text_color(dim).child(label))
+                        .child(value)
+                }));
             }
             _ => {
                 if private {
@@ -295,7 +338,7 @@ impl Island {
             .border_t_1()
             .border_color(rgb(0x28282b))
             .children(
-                ["实况", "预报", "预警"]
+                ["实况", "预报", "详情"]
                     .into_iter()
                     .enumerate()
                     .map(|(i, title)| {
@@ -307,13 +350,9 @@ impl Island {
                             .flex_1()
                             .cursor_pointer()
                             .text_size(theme::text(12.))
-                            .text_color(if i == self.weather_tab {
-                                rgb(0xffffff)
-                            } else {
-                                dim
-                            })
+                            .text_color(if i == tab { rgb(0xffffff) } else { dim })
                             .hover(|s| s.text_color(rgb(0xffffff)))
-                            .when(i == self.weather_tab, |d| {
+                            .when(i == tab, |d| {
                                 d.child(
                                     div()
                                         .absolute()
@@ -327,6 +366,7 @@ impl Island {
                             .child(title)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.weather_tab = i;
+                                this.weather_point = None;
                                 cx.notify()
                             }))
                     }),

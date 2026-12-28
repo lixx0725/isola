@@ -19,12 +19,16 @@ use ureq::{
 /// 配置之外的即时动作。
 #[derive(clap::Subcommand)]
 pub enum Operation {
-    /// 绑定和风 API Host，默认隐藏输入 API Key。
+    /// 绑定和风 API Host，推荐 JWT。
+    #[command(about = "Store a QWeather JWT credential (or use --api-key for legacy access)")]
     Auth {
+        /// 显式选择 API Key 时隐藏输入。
+        #[arg(long, conflicts_with = "jwt")]
+        api_key: bool,
         /// 控制台分配的主机名，不带协议和路径。
         host: String,
         /// 使用 Ed25519 PKCS#8 PEM 私钥文件。
-        #[arg(long,requires_all=["kid","issuer","project"])]
+        #[arg(long,requires_all=["kid","issuer","project"],required_unless_present="api_key")]
         jwt: Option<PathBuf>,
         /// 凭据编号。
         #[arg(long, requires = "jwt")]
@@ -82,6 +86,26 @@ impl Identity {
         Ok(("Authorization", format!("Bearer {msg}.{sig}")))
     }
 }
+/// 网络错误只携带安全的类别，调度器不用解析英语报错文本。
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Failure {
+    /// 同一主机暂停所有后台请求。
+    #[error("Weather service rate limited")]
+    Limited,
+    /// 已脱敏的输入或响应错误。
+    #[error("{0}")]
+    Message(String),
+}
+impl From<String> for Failure {
+    fn from(s: String) -> Self {
+        Self::Message(s)
+    }
+}
+impl From<&str> for Failure {
+    fn from(s: &str) -> Self {
+        Self::Message(s.into())
+    }
+}
 /// CLI 和常驻任务共用同一请求边界。
 pub(super) struct Client {
     /// 复用单轮连接。
@@ -90,10 +114,12 @@ pub(super) struct Client {
     dir: PathBuf,
     /// 本机请求上限。
     limit: u32,
+    /// 每日请求上限。
+    daily: u32,
 }
 impl Client {
     /// 创建限时、禁止重定向的 HTTPS 客户端。
-    pub fn new(dir: &Path, limit: u32) -> Self {
+    pub fn new(dir: &Path, p: &super::WeatherSettings) -> Self {
         let agent = Agent::config_builder()
             .tls_config(
                 TlsConfig::builder()
@@ -107,12 +133,13 @@ impl Client {
             .into();
         Self {
             dir: dir.into(),
-            limit,
+            limit: p.monthly_limit,
+            daily: p.daily_limit,
             agent,
         }
     }
     /// 每次重新读取凭据，让删除操作及时生效。
-    pub fn get(&self, path: &str, query: Option<&str>) -> Result<Value, String> {
+    pub fn get(&self, path: &str, query: Option<&str>) -> Result<Value, Failure> {
         let id: Identity = vault::read()
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
@@ -129,11 +156,15 @@ impl Client {
         reserve(
             &self.dir,
             self.limit,
-            i32::from(date.year()) * 100 + i32::from(date.month()),
+            self.daily,
+            i32::from(date.year()) * 10000 + i32::from(date.month()) * 100 + i32::from(date.day()),
         )
         .map_err(|_| "Local weather request budget unavailable or exhausted")?;
         let mut response = request.call().map_err(|e| match e {
-            ureq::Error::StatusCode(c) => format!("Weather service returned HTTP {c}"),
+            ureq::Error::StatusCode(429) => Failure::Limited,
+            ureq::Error::StatusCode(c) => {
+                Failure::Message(format!("Weather service returned HTTP {c}"))
+            }
             _ => "Weather connection failed".into(),
         })?;
         if response.status() != 200 {
@@ -149,7 +180,9 @@ impl Client {
     }
     /// 地名查询仅在配置变化或地点缓存丢失时执行。
     pub fn lookup(&self, q: &str) -> Result<data::Place, String> {
-        let raw = self.get("geo/v2/city/lookup?lang=zh&number=20", q.rsplit('/').next())?;
+        let raw = self
+            .get("geo/v2/city/lookup?lang=zh&number=20", q.rsplit('/').next())
+            .map_err(|e| e.to_string())?;
         data::resolve(q, &raw)
     }
 }
@@ -164,7 +197,7 @@ pub fn prepare(path: &Path, q: &str) -> Result<(), String> {
     }
     let dir = path.parent().unwrap().join("data/weather");
     let prefs = settings::load(path).map_err(|_| "Invalid preferences")?;
-    let p = Client::new(&dir, prefs.weather.monthly_limit).lookup(q)?;
+    let p = Client::new(&dir, &prefs.weather).lookup(q)?;
     settings::write(
         &dir.join("location.json"),
         &serde_json::to_string(&p).unwrap(),
@@ -176,6 +209,7 @@ pub fn prepare(path: &Path, q: &str) -> Result<(), String> {
 pub fn run(root: &Path, action: Operation) -> Result<String, String> {
     match action {
         Operation::Auth {
+            api_key: _,
             host,
             jwt,
             kid,
@@ -185,7 +219,11 @@ pub fn run(root: &Path, action: Operation) -> Result<String, String> {
             let (secret, jwt) = match jwt {
                 Some(file) => (
                     fs::read_to_string(file).map_err(|_| "Cannot read private key")?,
-                    Some([kid.unwrap(), issuer.unwrap(), project.unwrap()]),
+                    Some([
+                        kid.ok_or("Missing credential ID")?,
+                        issuer.ok_or("Missing developer ID")?,
+                        project.ok_or("Missing project ID")?,
+                    ]),
                 ),
                 None => (
                     rpassword::prompt_password("QWeather API Key: ")

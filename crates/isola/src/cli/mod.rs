@@ -149,6 +149,14 @@ fn execute(path: &Path, args: Config) -> Result<String, String> {
         ));
     }
     if write {
+        if matches!(
+            field.id,
+            isola_core::config::SettingId::WeatherAirEnabled
+                | isola_core::config::SettingId::WeatherIndicesEnabled
+        ) && args.value.as_deref() == Some("true")
+        {
+            return Err(format!("{} is reserved and not available yet", field.key));
+        }
         #[cfg(windows)]
         if field.key == "weather.location"
             && let Some(name) = args.value.as_deref()
@@ -305,4 +313,31 @@ fn explicit_reset_only() {
     assert_eq!(run("hover.delay").unwrap(), "60");
     assert!(run("--reset --yes").is_ok());
     assert!(run("--diff").unwrap().is_empty());
+}
+
+/// 认证命令必须明确指定来源，避免误把 PEM 文件名写作 API Key。
+#[cfg(all(test, windows))]
+#[test]
+fn auth_requires_complete_credential() {
+    let parse = |args: &[&str]| {
+        Cli::try_parse_from(
+            ["isola", "weather", "auth", "test.qweatherapi.com"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+        .is_ok()
+    };
+    assert!(!parse(&[]));
+    assert!(parse(&["--api-key"]));
+    assert!(!parse(&["--jwt", "key.pem"]));
+    assert!(parse(&[
+        "--jwt",
+        "key.pem",
+        "--kid",
+        "K",
+        "--issuer",
+        "D",
+        "--project",
+        "P"
+    ]));
 }

@@ -38,12 +38,13 @@ Windows 桌面顶部的时钟、日历、闹钟、倒计时、秒表与可选天
 
 默认关闭。使用自己的和风天气账号，手动选择一个地区。没有设备定位、后台位置追踪或本地城市表。
 
-1. 在和风控制台找到专属 API Host。将示例中的主机名改为实际值，省略协议和路径。两种认证方式任选其一。API Key 在终端隐藏输入。JWT 使用本机的 Ed25519 PKCS#8 私钥文件和控制台的三个编号。
+1. 在和风控制台找到专属 API Host。将示例中的主机名改为实际值，省略协议和路径。建议使用 JWT。准备好已在和风登记公钥所对应的 Ed25519 PKCS#8 私钥文件和凭据 ID、开发者 ID、项目 ID。命令只导入凭据，设置地点时才会联网验证。
 
 ```powershell
-.\isola.exe weather auth example.qweatherapi.com
 .\isola.exe weather auth example.qweatherapi.com --jwt .\private.pem --kid KEY_ID --issuer DEVELOPER_ID --project PROJECT_ID
 ```
+
+已有 API Key 凭据可继续使用。重新导入时使用 `isola weather auth example.qweatherapi.com --api-key`，按提示隐藏输入。切换为 JWT 时重新执行上面的导入命令即可。
 
 2. 设置地点并启用，已运行的主岛会刷新。
 
@@ -55,9 +56,24 @@ Windows 桌面顶部的时钟、日历、闹钟、倒计时、秒表与可选天
 
 设置地点会访问和风 GeoAPI，查询失败不改变原配置。遇到同名地区可写「杭州/西湖」或使用候选编号。直接编辑 TOML 的地点在启用后由后台解析。切换地点会将新地区名发送给和风，后续天气请求使用该地区的坐标。
 
-悬停查看一条摘要，单击查看实况、预报和预警。点击右上角刷新，或执行 `isola weather refresh`。刷新请求排队处理，同一接口 30 秒内合并。失联时保留最近数据，预警以发布机构最新公告为准。每月本机默认最多发起 20,000 次请求，具体费用和额度以账号为准。
+悬停显示最重要的一条摘要。单击打开实况、预报和详情。预警生效时，点顶部的彩色三角查看发布方和原文。降水趋势替换逐小时简报，悬停柱子可看对应时段的预计雨量。近一小时累计量和当前强度放在详情里。
+
+点击右上角刷新，或执行 `isola weather refresh`。刷新请求排队处理，同一接口 30 秒内合并。失联时保留最近数据，预警以发布机构最新公告为准。默认每台设备每天最多请求 1,000 次，每月最多 30,000 次，具体费用和额度以账号为准。
 
 `isola cfg weather.enabled false` 停止自动查询。`isola cfg --unset weather.location` 恢复空地点。`isola weather forget` 删除 Windows 凭据管理器中的天气凭据，保留原始私钥文件。个人配置和备份可能含地名。退出后删除 `~/.lixx/isola/data/weather/` 里的 location.json 与 cache.json 可清理地点和天气缓存，保留 usage.json 以维持本月计数。
+
+### 从旧天气配置升级
+
+保留已有设置。希望采用新版默认频率和预算时，只需还原下列四项。此操作不会清除凭据、地点或请求计数。
+
+```powershell
+.\isola.exe cfg --unset weather.current_minutes
+.\isola.exe cfg --unset weather.hourly_minutes
+.\isola.exe cfg --unset weather.precipitation.interval_minutes
+.\isola.exe cfg --unset weather.monthly_limit
+```
+
+默认实况每 15 分钟、逐小时每 30 分钟、逐日每 3 小时、降水与预警每 5 分钟查询。锁屏降低刷新频率。系统报告断网时暂停，恢复后按需要更新。详见[配置指南](docs/CONFIGURATION.md#天气设置)。
 
 ## 日历
 

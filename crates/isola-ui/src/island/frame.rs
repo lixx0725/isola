@@ -11,6 +11,7 @@ impl Island {
     ) {
         let moving = [
             &self.panel,
+            &self.weather_motion,
             &self.month,
             &self.zoom,
             &self.precision,
@@ -128,6 +129,8 @@ impl Island {
         let (qw, qh) = self.preview_size();
         let detail_height = if self.month.running(frame) || self.interaction.page == Calendar {
             MONTH
+        } else if self.interaction.page == Weather {
+            WEATHER_HEIGHT
         } else {
             PANEL
         };

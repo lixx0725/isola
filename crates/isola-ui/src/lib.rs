@@ -57,7 +57,7 @@ type SavePreference = dyn Fn(SettingId, Source, &str) -> bool;
 /// 宿主只注入运行时与系统偏好查询，不暴露数据库或窗口句柄。
 pub struct Services {
     /// 将手动刷新交给后台工作线程。
-    pub refresh_weather: Box<dyn Fn()>,
+    pub refresh_weather: Box<dyn Fn(bool)>,
     /// 本地加载的年度数据。
     pub holidays: isola_core::calendar::Holidays,
     /// 后台事件通道。
@@ -87,7 +87,13 @@ pub struct Island {
     /// 天气页签。
     weather_tab: usize,
     /// 后台刷新入口。
-    refresh_weather: Box<dyn Fn()>,
+    refresh_weather: Box<dyn Fn(bool)>,
+    /// 降水趋势图当前选中的时间片。
+    weather_point: Option<usize>,
+    /// 过渡保留旧快照，避免数据跳变。
+    weather_old: Option<isola_core::weather::Forecast>,
+    /// 预报图标与降水柱过渡。
+    weather_motion: Motion,
     /// 跨能力切换时的高度插值。
     month: Motion,
     /// 当前静默接管状态。
@@ -249,6 +255,9 @@ impl Island {
             font: local_font(cx, &prefs.appearance.font_family),
             weather: Default::default(),
             weather_tab: 0,
+            weather_point: None,
+            weather_old: None,
+            weather_motion: Motion::new(1., FEEDBACK),
             refresh_weather: services.refresh_weather,
             calendar: calendar::CalendarState::new(services.holidays),
             month: Motion::new(0., FEEDBACK),

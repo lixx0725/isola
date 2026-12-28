@@ -64,9 +64,14 @@
 | --- | --- | --- |
 | weather.enabled | false | 启动后台查询 |
 | weather.visible / weather.preview | true | 常驻显示与悬停摘要，隐藏不停止同步 |
-| weather.current_minutes / hourly_minutes / daily_minutes | 20 / 60 / 180 | 实况、逐小时与逐日间隔 |
+| weather.current_minutes / hourly_minutes / daily_minutes | 15 / 30 / 180 | 实况、逐小时与逐日间隔 |
 | weather.alert.enabled / interval_minutes | true / 5 | 预警 |
-| weather.precipitation.enabled / interval_minutes | true / 15 | 分钟降水 |
-| weather.monthly_limit | 20000 | 本机自然月上限，含地点解析、失败和手动请求 |
+| weather.precipitation.enabled / interval_minutes | true / 5 | 分钟降水 |
+| weather.monthly_limit | 30000 | 本机自然月上限，含地点解析、失败和手动请求 |
+| weather.daily_limit | 1000 | 本机自然日上限 |
+| weather.hourly.enabled / weather.daily.enabled | true / true | 独立控制小时与逐日数据 |
+| weather.alert.notify / weather.precipitation.notify | true / true | 仅关闭主动提示，保留查询与预览 |
+| weather.precipitation.advance_minutes | 30 | 提前 1 至 60 分钟提醒 |
+| weather.air_quality.enabled / weather.indices.enabled | false | 预留键，尚未接入，启用时校验拒绝 |
 
 凭据只通过 weather auth 和 weather forget 管理。重置 TOML 会停用天气，凭据和缓存独立保留。

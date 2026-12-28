@@ -7,6 +7,23 @@ use std::sync::LazyLock;
 /// 程序内部的稳定标识，不按枚举顺序序列化。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SettingId {
+    /// 本机每日请求上限。
+    WeatherDailyLimit,
+    /// 主动提示预警。
+    WeatherAlertNotify,
+    /// 主动提示降水。
+    WeatherRainNotify,
+    /// 降水提前提醒分钟数。
+    WeatherRainAdvanceMinutes,
+    /// 逐小时预报。
+    WeatherHourlyEnabled,
+    /// 每日预报。
+    WeatherDailyEnabled,
+    /// 空气质量（预留）。
+    WeatherAirEnabled,
+    /// 天气指数（预留）。
+    WeatherIndicesEnabled,
+
     /// 启用天气。
     WeatherEnabled,
     /// 地区名称或和风地区编号。
@@ -345,6 +362,9 @@ pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
     ] {
         validate(id, v.is_finite());
     }
+    // 尚未接入的来源不能误报为可用。
+    validate(WeatherAirEnabled, !p.weather.air_quality.enabled);
+    validate(WeatherIndicesEnabled, !p.weather.indices.enabled);
     let location = &p.weather.location;
     validate(
         WeatherLocation,
