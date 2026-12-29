@@ -1,5 +1,5 @@
 //! 时间组件的显示规则，与通用时钟服务和配置存储隔离。
-use crate::component::Refresh;
+use isola_core::component::Refresh;
 use jiff::civil::Time as LocalTime;
 use std::time::Duration;
 

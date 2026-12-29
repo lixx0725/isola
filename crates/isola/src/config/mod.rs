@@ -1,5 +1,5 @@
 //! 最新格式配置文件。宿主负责互斥与原子写入，校验统一交给核心。
-use isola_core::{
+use isola_components::{
     Preferences,
     config::{self, Edit, Issue, Source},
 };
@@ -67,6 +67,12 @@ fn patch(doc: &mut DocumentMut, edit: &Edit) -> Result<(), Error> {
             let mut item = match value {
                 serde_json::Value::Bool(v) => toml_edit::value(*v),
                 serde_json::Value::String(s) => toml_edit::value(s.as_str()),
+                serde_json::Value::Object(map) if map.len() == 1 => {
+                    let (name, param) = map.iter().next().ok_or(Error::Format)?;
+                    let mut inline = toml_edit::InlineTable::new();
+                    inline.insert(name, param.as_i64().ok_or(Error::Format)?.into());
+                    toml_edit::value(inline)
+                }
                 _ => return Err(Error::Format),
             };
             if let (Some(old), Some(new)) = (

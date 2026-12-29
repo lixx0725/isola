@@ -1,10 +1,10 @@
 # Isola
 
-Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.1.5
+Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.1.6
 
-本版聚焦常驻本地时间。默认显示时分秒，托盘右键切换毫秒。左键托盘隐藏或显示，重复启动唤起原窗口。托盘退出或在已连接的控制台按 Ctrl+C。使用本机 Maple Mono NF CN，缺失时回退系统字体。
+本版聚焦常驻本地时间。默认显示时分秒，点击时间打开详情，再点时间、按 Esc 或窗口失焦收起。面板和托盘均可切换毫秒。左键托盘隐藏或显示，重复启动唤起原窗口。托盘退出或在已连接的控制台按 Ctrl+C。使用本机 Maple Mono NF CN，缺失时回退系统字体。
 
-**这是重建版本。** 还没有时间详情、聚焦、闹钟、倒计时、秒表、天气、日历、Launcher 或设置窗口。旧功能仍在 [归档分支](https://github.com/lixx0725/isola/tree/archive/pre-rebuild)。先退出旧版再运行。程序不接管旧任务，不能用作旧版闹钟替代品。
+**这是重建版本。** 还没有双击聚焦、闹钟、倒计时、秒表、天气、日历、Launcher 或设置窗口。旧功能仍在 [归档分支](https://github.com/lixx0725/isola/tree/archive/pre-rebuild)。先退出旧版再运行。程序不接管旧任务，不能用作旧版闹钟替代品。
 
 ## 构建和使用
 
@@ -26,6 +26,9 @@ $exe = ".\target\release\isola.exe"
 & $exe cfg time.ms
 & $exe cfg --unset time.ms
 & $exe cfg appearance.font.family "Maple Mono NF CN"
+& $exe cfg tz --info
+& $exe cfg notification.shake on 2
+& $exe cfg motion.mode -i
 & $exe check
 & $exe mock time 23:59:59.999 --milliseconds
 ```
@@ -39,13 +42,17 @@ $exe = ".\target\release\isola.exe"
 ```powershell
 $exe = ".\target\release\isola.exe"
 & $exe mock list
-& $exe mock time freeze 2026-12-31T23:59:58
+& $exe mock time freeze 2026-12-31 23:59:58
 & $exe mock time advance 5s
 & $exe mock time status
 & $exe mock time resume
 ```
 
-推进后读数应为 00:00:03。冻结期间不会自行走时，支持正整数 ms、s、m、h、d。用 resume 恢复，退出进程后下次启动也恢复真实时间。
+也接受带引号的日期时间及原先的 T 分隔格式。推进后读数应为 00:00:03。冻结期间不会自行走时，支持正整数 ms、s、m、h、d。用 resume 恢复，退出进程后下次启动也恢复真实时间。
+
+## 已预留能力
+
+通知、消息和调度可在 isola-runtime 中独立测试。通知与预览设置目前只保存和校验，时间没有悬停预览。没有外部账号连接、实际桌面提醒、动画播放或联网任务。参阅 [运行时接线指南](docs/RUNTIME.md)。
 
 ## 配置与数据
 

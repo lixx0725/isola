@@ -1,4 +1,4 @@
-error: Unknown field: `unkn`
+error: Unknown field: `unkn`. Available values: `alias`, `cli`, `editor`, `group`, `internal`, `no_ui`, `quick`, `sensitive`, `title`
  --> tests/ui/unknown.rs:4:15
   |
 4 |     #[setting(unkn)]

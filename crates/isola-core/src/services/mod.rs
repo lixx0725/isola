@@ -8,6 +8,8 @@ use time::{Clock, FrameSnapshot, SystemClock};
 pub struct AppServices {
     /// 真实与可控时钟通过同一契约采样。
     clock: Arc<dyn Clock>,
+    /// None 表示保留时间源时区。
+    zone: Option<jiff::tz::TimeZone>,
 }
 impl Default for AppServices {
     fn default() -> Self {
@@ -19,13 +21,28 @@ impl AppServices {
     pub fn new(clock: impl Clock + 'static) -> Self {
         Self {
             clock: Arc::new(clock),
+            zone: None,
         }
+    }
+    /// 保持绝对时刻和单调基准，仅改变业务时区。
+    pub fn with_zone(mut self, zone: Option<jiff::tz::TimeZone>) -> Self {
+        self.zone = zone;
+        self
+    }
+    /// 调度器独立于渲染取样，隐藏窗口时仍能处理任务。
+    pub fn time(&self) -> time::TimeSnapshot {
+        let mut snapshot = self.clock.sample();
+        if let Some(zone) = &self.zone {
+            snapshot.now = snapshot.now.with_time_zone(zone.clone())
+        }
+        snapshot
     }
     /// 每帧由宿主调用一次，所有组件借用同一快照。
     pub fn frame(&self) -> FrameSnapshot {
         FrameSnapshot {
             ui_now: std::time::Instant::now(),
-            business: self.clock.sample(),
+            business: self.time(),
         }
     }
 }
+pub mod network;

@@ -8,7 +8,7 @@
 
 1. 读根目录 AGENTS.md、本文、README.md、docs/HANDOFF.md。先检查 git status、当前分支、提交和用户已授权的操作。不得清空主分支或覆盖个人修改。用户已要求后续代码交付同时打包并同步 GitHub，推送前核对分支与远端状态。
 2. ARCHITECTURE.md 和 ENGINEERING.md 说明新版目录和调用链。旧版路径请到归档提交核对。
-3. P1.0 至 P1.1.5 源码已完成，下次优先进行 Windows 实机检查，再进入 P1.2。
+3. P1.0 至 P1.1.6 源码已完成，下次优先进行 Windows 实机检查，再进入 P1.2。
 4. 下次开发建议另开工作分支。旧版作为参照保持可取回。新设计不要求旧 API 兼容，但禁止清除用户配置、凭据、闹钟和未授权删除的数据。新旧程序验证使用隔离目录与测试凭据，不能共写同一个数据库。
 
 ## 02 阶段与验收
@@ -18,6 +18,7 @@
 | [x] P1.0 工程审查 | 列出现有行为、依赖、数据格式与主要路径，逐项标记复用、改写、延后、废弃及理由。记录现状和基准 | 新旧行为可对照，未实测项有标记，确认数据隔离方案 |
 | [x] P1.1 时间闭环 | 建立组件身份、启停、配置读取、UI 更新、测试时间输入。用毫秒设置验证共享校验路径。移植时间读数与必要的 GPUI 外壳 | 无子功能也显示 HH:mm:ss，毫秒开关生效，隐藏停止纯视觉刷新，禁用释放，重启不重复调度 |
 | [x] P1.1.5 架构 | ComponentRegistry、Compact、AppServices、Clock、FrameSnapshot、MockProvider、Action 与布局 | 岛无需查询时间字段。模拟与真实界面时间独立，附注册和启停测试 |
+| [x] P1.1.6 分层重构 | 组件、设置、时间面板、时区和模拟输入，运行时策略与扩展接口 | 交付范围和未接线部分见 HANDOFF.md 和 RUNTIME.md |
 | [ ] P1.2 生命周期 | 倒计时先作为第二个样例，再接秒表、闹钟。按实际差异提取共用行为 | 按下文启停矩阵测试，旧异步结果不能让任务复活 |
 | [ ] P2.1 共享配置与校验框架 | 统一配置校验和差异更新、稳定 ID 与别名、快捷键作用域、诊断。重新定义日历与天气设置 | 缺失模板初始化，错误保留有效快照，写入失败可恢复，命令行和热更新结果一致 |
 | [ ] P2.2 设置窗口首版 | 独立窗口读取注册表，首批支持毫秒、字体、预览延迟和全局动效。编辑草稿、逐项错误、应用、取消与还原默认 | CLI、窗口、岛内开关及 TOML 热加载遵守第 08 节。窗口打开期间可处理外部更改 |
@@ -31,7 +32,7 @@
 
 ## 03 P1 工程约束与源码地图
 
-- Windows 单屏，Rust 2024，GPUI。沿用五个 crate。宿主 isola 负责 I/O、CLI、线程与装配。isola-core 只计算业务与策略。isola-ui 提供视图、交互和动画。isola-platform 隔离系统调用和 unsafe。isola-macros 限定在编译期设置描述与访问。
+- Windows 单屏，Rust 2024，GPUI。当前七个 crate。具体组件与配置在 isola-components，调度和提醒策略在 isola-runtime。宿主 isola 负责 I/O、CLI、线程与装配。isola-core 只计算业务与策略。isola-ui 提供视图、交互和动画。isola-platform 隔离系统调用和 unsafe。isola-macros 限定在编译期设置描述与访问。
 - 从 crates/isola-core/src/island/registry.rs 检查 Page 和按位置取前四项的耦合。从 crates/isola-ui/src/island/bar.rs、frame.rs、panel.rs 检查布局、唤醒与页签。从 crates/isola-ui/src/island/preview.rs 检查主动通知占用 hover 状态。从 crates/isola/src/runtime、storage 和 isola-core/src/event 检查任务调度与恢复。旧实现只作输入。
 - 优先复用已验证的纯函数、日期计算、配置解析、时间格式、控件、平台封装与测试。重写把 Page 同时当作主体、页签、通知和聚焦目标的部分。每迁一个功能先固化关键行为，再替换旧装配。移除新旧双路径前先跑回归。
 - Rust 审查逐项记录发现、证据、处理和验证。覆盖所有权和热路径 clone、逐帧分配、阻塞 I/O、锁范围、过期响应、取消与资源释放、错误传播和恢复、数值单位与溢出、FFI 句柄释放、宏诊断、日志隐私。只对实际瓶颈做性能改动。区分编译期、开发期和运行期依赖成本。
@@ -88,7 +89,7 @@
 
 ## 08 设置窗口、CLI 和校验框架的共享约定（规划）
 
-当前已复用 isola-core 的 SettingId、Setting、Editor、Source、Issue、check 和 garde，以及 isola-macros 的派生器。candidate 和宿主 config::commit 已支持多字段候选与完整错误列表。后续窗口基线冲突、快捷键和联动校验待实现。
+当前已复用 isola-components 的 SettingId、Setting、Editor、Source、Issue、check 和 garde，以及 isola-macros 的派生器。candidate 和宿主 config::commit 已支持多字段候选与完整错误列表。后续窗口基线冲突、快捷键和联动校验待实现。
 
 1. 以类型化配置结构及派生注册表定义默认值、规范键、别名、编辑类型、边界、敏感性和入口权限。默认 TOML 模板以测试核对。避免将范围再抄进 CLI 或控件，检查派生元数据与 garde 规则是否一致。CLI 专属、窗口专属和内部项保留独立权限，共享字段使用同一 ID。密钥仍走系统凭据库。
 2. CLI 负责解析文本和别名，窗口负责类型化草稿与错误定位，岛内快捷操作提交单项。外部 TOML 负责文档解析、最新格式校验和变更检测。统一归一化为候选配置，由核心处理类型、范围、日期、枚举、唯一性、跨字段关系及继承。字段检查复用 garde，联动规则使用可单测的 Rust 函数。预输入允许半成品，提交必须重验完整候选。校验无网络和写盘副作用。

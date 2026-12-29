@@ -1,12 +1,15 @@
 //! 时间组件独立决定内容、测量与刷新。
 use super::TimeComponent;
-use crate::{
+use gpui::{AnyElement, Window, div, prelude::*, px, rgb};
+use isola_core::component::Refresh;
+use isola_ui::{
     components::{Compact, RenderContext},
     theme::Theme,
 };
-use gpui::{AnyElement, Window, div, prelude::*, px, rgb};
-use isola_core::component::Refresh;
-impl Compact for TimeComponent {
+impl Compact<crate::Preferences> for TimeComponent {
+    fn panel(&self) -> Option<&dyn isola_ui::components::Panel> {
+        Some(self)
+    }
     /// 测量十种数字，兼容比例字体；仅在字体或格式变化时运行。
     fn measure(&self, window: &Window, theme: &Theme) -> f32 {
         let precise = self.readout.milliseconds;
@@ -41,11 +44,11 @@ impl Compact for TimeComponent {
             .text_size(px(theme.size))
             .line_height(px(20.))
             .text_color(rgb(theme.foreground))
-            .child(self.readout.readout(cx.frame.business.local.time()))
+            .child(self.readout.readout(cx.frame.business.now.time()))
             .into_any_element()
     }
     fn refresh(&self, cx: &RenderContext<'_>) -> Refresh {
-        let now = cx.frame.business;
-        self.readout.refresh(now.local.time(), !now.frozen)
+        let now = &cx.frame.business;
+        self.readout.refresh(now.now.time(), !now.frozen)
     }
 }

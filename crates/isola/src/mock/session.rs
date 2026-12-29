@@ -11,6 +11,8 @@ use std::{
 pub(crate) struct Session {
     /// 与配置、日志和真实数据隔离。
     state: PathBuf,
+    /// 解析 freeze 时使用与宿主一致的有效时区。
+    pub(super) config: PathBuf,
     /// 活跃宿主独占的文件。
     owner: PathBuf,
 }
@@ -25,6 +27,7 @@ impl Session {
     pub(crate) fn new(config: &Path) -> Self {
         let dir = config.with_file_name("runtime");
         Self {
+            config: config.to_owned(),
             state: dir.join("mock-time.txt"),
             owner: dir.join("mock-owner.lock"),
         }
@@ -97,7 +100,7 @@ impl Session {
             Err(e) => return Err(e.into()),
         };
         let next = change(previous)?;
-        if let Some(c) = next {
+        if let Some(c) = &next {
             write(
                 &self.state,
                 &format!("{} {}", c.start(), c.sample().elapsed.as_millis()),

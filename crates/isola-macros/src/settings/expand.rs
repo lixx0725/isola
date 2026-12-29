@@ -22,6 +22,7 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
             .map(syn::parse_str::<Ident>)
             .collect::<Result<Vec<_>>>()?
     };
+    let mut constants = vec![];
     let mut entries = vec![];
     let mut groups = vec![];
     // 同一次构建报告所有错误字段，减少来回修改。
@@ -47,30 +48,52 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
         let ty = f.ty;
         let Options {
             group,
-            id,
+            cli,
             title,
             alias,
             editor,
             sensitive,
             quick,
             internal,
-            no_cli,
+
             no_ui,
         } = opts;
         if group {
             groups.push(quote! {<#ty>::collect_settings(out);});
             continue;
         }
-        let cli = !internal && !no_cli;
+        let description = f
+            .attrs
+            .iter()
+            .filter(|a| a.path().is_ident("doc"))
+            .filter_map(|a| {
+                if let syn::Meta::NameValue(v) = &a.meta
+                    && let syn::Expr::Lit(l) = &v.value
+                    && let syn::Lit::Str(s) = &l.lit
+                {
+                    Some(s.value().trim().to_owned())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let id = quote::format_ident!("{}", field.to_string().to_uppercase());
         let ui = !internal && !no_ui;
         let key = if prefix.is_empty() {
             field.to_string()
         } else {
             format!("{prefix}.{field}")
         };
+        constants.push(quote!{#[doc=#title] pub const #id:crate::config::SettingId=crate::config::SettingId(#key);});
+        let aliases: Vec<_> = alias
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
         entries.push(quote!{
             crate::config::Setting {
-                id:crate::config::SettingId::#id, key:#key,alias:#alias,title:#title,editor:#editor,
+                id:Self::#id, key:#key,aliases:&[#(#aliases),*],description:#description,title:#title,editor:#editor,
                 sensitive:#sensitive,cli:#cli,ui:#ui,quick:#quick,internal:#internal,
                 read:|p|serde_json::to_value(&p.#(#access.)*#field).expect("serializable preference"),
                 changed:|a,b|a.#(#access.)*#field!=b.#(#access.)*#field,
@@ -89,6 +112,7 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
     }
     Ok(quote! {
         impl #name {
+            #(#constants)*
             pub(crate) fn collect_settings(out:&mut Vec<crate::config::Setting>){
                 #(out.push(#entries);)*
                 #(#groups)*

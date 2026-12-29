@@ -2486,6 +2486,7 @@ dependencies = [
  "clap",
  "gpui",
  "gpui_platform",
+ "isola-components",
  "isola-core",
  "isola-platform",
  "isola-ui",
@@ -2503,14 +2504,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "isola-core"
+name = "isola-components"
 version = "0.0.1"
 dependencies = [
  "garde",
+ "gpui",
+ "isola-core",
  "isola-macros",
+ "isola-runtime",
+ "isola-ui",
  "jiff 1.1.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "isola-core"
+version = "0.0.1"
+dependencies = [
+ "jiff 1.1.1",
 ]
 
 [[package]]
@@ -2532,6 +2544,14 @@ dependencies = [
  "raw-window-handle",
  "tray-icon",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "isola-runtime"
+version = "0.0.1"
+dependencies = [
+ "isola-core",
+ "jiff 1.1.1",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! 所有文件测试在临时目录执行。
 use super::*;
-use isola_core::config::SettingId;
+use isola_components::time::Time;
 
 #[test]
 fn template_covers_registry() {
@@ -40,10 +40,7 @@ fn concurrent_edits_preserve_comments() {
     let path = dir.path().join("config.toml");
     initialize(&path).unwrap();
     std::thread::scope(|s| {
-        for (id, value) in [
-            (SettingId::TimeEnabled, false),
-            (SettingId::Milliseconds, true),
-        ] {
+        for (id, value) in [(Time::ENABLED, false), (Time::MILLISECONDS, true)] {
             let path = &path;
             s.spawn(move || {
                 commit(path, Source::Settings, |_| {

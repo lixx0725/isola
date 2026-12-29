@@ -2,27 +2,27 @@
 use super::{Component, ComponentContext, ComponentDescriptor, ComponentId};
 
 /// 保存注册时确定的身份，防止状态变化修改键。
-struct Entry<T: ?Sized> {
+struct Entry<P, T: ?Sized> {
     /// 静态描述。
-    descriptor: ComponentDescriptor,
+    descriptor: ComponentDescriptor<P>,
     /// 具体实例或能力对象。
     instance: Box<T>,
     /// 仅已启动实例才需要释放。
     active: bool,
 }
 /// 泛型参数由宿主选择，例如实现紧凑展示能力的对象。
-pub struct ComponentRegistry<T: Component + ?Sized> {
+pub struct ComponentRegistry<P, T: Component<P> + ?Sized> {
     /// 小规模内置组件使用顺序表，避免每帧查表和排序。
-    entries: Vec<Entry<T>>,
+    entries: Vec<Entry<P, T>>,
 }
-impl<T: Component + ?Sized> Default for ComponentRegistry<T> {
+impl<P, T: Component<P> + ?Sized> Default for ComponentRegistry<P, T> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
         }
     }
 }
-impl<T: Component + ?Sized> ComponentRegistry<T> {
+impl<P, T: Component<P> + ?Sized> ComponentRegistry<P, T> {
     /// 拒绝空 ID 和重复注册，不替换已运行组件。
     pub fn register(&mut self, instance: Box<T>) -> Result<(), ComponentId> {
         let descriptor = instance.descriptor();
@@ -42,7 +42,7 @@ impl<T: Component + ?Sized> ComponentRegistry<T> {
         Ok(())
     }
     /// 只有真实的启停边沿执行资源操作。
-    pub fn reconcile(&mut self, cx: &ComponentContext<'_>) {
+    pub fn reconcile(&mut self, cx: &ComponentContext<'_, P>) {
         for entry in &mut self.entries {
             let enabled = (entry.descriptor.enabled)(cx.preferences);
             match (entry.active, enabled) {
@@ -62,7 +62,7 @@ impl<T: Component + ?Sized> ComponentRegistry<T> {
             .map(|e| e.instance.as_ref())
     }
 }
-impl<T: Component + ?Sized> Drop for ComponentRegistry<T> {
+impl<P, T: Component<P> + ?Sized> Drop for ComponentRegistry<P, T> {
     fn drop(&mut self) {
         for entry in self.entries.iter_mut().rev().filter(|e| e.active) {
             entry.instance.deactivate();
@@ -73,25 +73,26 @@ impl<T: Component + ?Sized> Drop for ComponentRegistry<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Preferences, component::Refresh, services::AppServices};
+    type P = bool;
+    use crate::{component::Refresh, services::AppServices};
     use std::{cell::RefCell, rc::Rc, time::Duration};
     /// 使用最小测试组件记录注册表实际触发的回调。
     struct Probe {
         /// 断言注册表释放后的回调顺序。
         calls: Rc<RefCell<Vec<&'static str>>>,
     }
-    impl Component for Probe {
-        fn descriptor(&self) -> ComponentDescriptor {
+    impl Component<P> for Probe {
+        fn descriptor(&self) -> ComponentDescriptor<P> {
             ComponentDescriptor {
                 id: ComponentId("probe"),
                 name: "测试",
-                enabled: |p| p.time.enabled,
+                enabled: |p| *p,
             }
         }
-        fn activate(&mut self, _: &ComponentContext<'_>) {
+        fn activate(&mut self, _: &ComponentContext<'_, P>) {
             self.calls.borrow_mut().push("start")
         }
-        fn update(&mut self, _: &ComponentContext<'_>) {
+        fn update(&mut self, _: &ComponentContext<'_, P>) {
             self.calls.borrow_mut().push("update")
         }
         fn deactivate(&mut self) {
@@ -106,15 +107,14 @@ mod tests {
                 calls: calls.clone(),
             })
         };
-        let mut registry: ComponentRegistry<dyn Component> = ComponentRegistry::default();
+        let mut registry: ComponentRegistry<P, dyn Component<P>> = ComponentRegistry::default();
         registry.register(probe()).unwrap();
         assert_eq!(registry.register(probe()), Err(ComponentId("probe")));
-        let mut preferences = Preferences::default();
+
         let services = AppServices::default();
         for enabled in [false, true, true, false, false, true] {
-            preferences.time.enabled = enabled;
             registry.reconcile(&ComponentContext {
-                preferences: &preferences,
+                preferences: &enabled,
                 services: &services,
             });
             assert_eq!(registry.active().count(), usize::from(enabled));

@@ -1,7 +1,7 @@
 //! 字体解析只在初始化与修改字体时运行。
 use gpui::{App, FontWeight, SharedString};
 /// 所有紧凑读数共享的字体样式。
-pub(crate) struct Theme {
+pub struct Theme {
     /// 已解析字体族。
     pub font: SharedString,
     /// 逻辑字号。

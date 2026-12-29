@@ -1,18 +1,33 @@
-# 接手记录 · P1.1.5 · 0.0.1
+# 接手记录 · P1.1.6 · 0.0.1
 
-基线 main 4f82981026a746e4c9fe497bc123d951d1277d6e，完整旧版 archive/pre-rebuild d400a7924db1b20ead6a177312b2762352dc9d97。最新提交以 git log -1 为准。先读 AGENTS.md、README.md、ARCHITECTURE.md、ENGINEERING.md。REBUILD.md 保留后续功能与验收设计。
+本次基于 main 的 92280448e0557497dbc795193f766c6d80aa8d7d。当前版本以 git log -1 为准。重建前完整代码在 archive/pre-rebuild 的 d400a7924db1b20ead6a177312b2762352dc9d97，仅用于对照。请勿将旧分支直接合并或重置当前主线。
 
-## 本次变更
+## 五分钟接手
 
-- 时间服务、配置类型、读数模型与组件视图分离。Island 只装配注册表、统一布局与调度。新增生命周期和激活测试。
-- 配置恢复 ~/.lixx/isola/config.toml，锁跟随到同级。只接受最新结构，用户自行处理旧文件。没有数据库或迁移。不读写 Windows 凭据。以后天气仍使用 Isola/QWeather/v1。
-- mock list 和离线样例可独立运行。实时 time freeze、advance、status、resume 要求已启动桌面实例，主窗口无模拟标记，排查时间不动时先检查 status。模拟快照只用于当前进程会话。
-- 没有时间详情、倒计时、闹钟、日历、天气、设置页、Launcher、通知或插件。本次未改变发布版本，未增加依赖。
+1. 读 AGENTS.md 和 README.md，确认用户最新指示、当前分支、未提交差异、Cargo.lock 和 Windows 目标。先保存他人修改。
+2. ARCHITECTURE.md 定位入口和数据流。CONFIGURATION.md 对照模板。RUNTIME.md 区分可执行策略和待接线部分。UI.md、PERFORMANCE.md、ENGINEERING.md 规定实测与交付。REBUILD.md 是长期验收清单，历史决策见 DESIGN.md。
+3. 先跑 cargo test --workspace --locked。改设置先看 config/tests.rs 中的模板一致性和 CLI 往返，再改源码。改时间先看 mock/time.rs 和 app/runtime_tests.rs，改任务先看 isola-runtime/src/schedule.rs。
+4. 查看源码中“设计约定”标记，保留这些边界或更新相应测试及文档。Linux 测试不会编译所有 GPUI 分支，必须补 Windows 目标检查。
 
-## 验证与风险
+## 当前完成度
 
-Linux Rust 1.100.1 工作区 24 项测试通过，含宏诊断、注册探针、时间边界、布局、文件协议和配置监听。格式、主机与 Windows MSVC 目标 Clippy、目标 check 见 ENGINEERING.md。当前宿主没有 Windows 桌面，不声明 Windows 链接、跨进程窗口通知或性能实测通过。文件协议测试在本地临时目录显式发送 Reload。实机需验证原生事件、重复启动、隐藏恢复、禁用时空区域、Ctrl+C、DPI 与实际帧间隔。配置增量写入使用分节表。无历史兼容要求。
+| 能力 | 可用部分 | 尚待完成 |
+|---|---|---|
+| 时间 | 常驻时分秒、毫秒、分离详情、秒刻度、托盘和热更新 | 双击聚焦、过渡动画、其他时间页签 |
+| 配置 | 强类型快照、字段派生、CLI 别名、--info、-i、校验和原子写入 | 设置窗口、快捷键映射、布局编辑 |
+| 模拟 | 实时冻结、手动推进、恢复、跨时区查询、离线读数 | 非时间来源、跨来源任务隔离 |
+| 调度 | 显式驱动的到期计算、事件、取消、代次、恢复策略 | 常驻执行器、平台恢复信号、实际业务任务 |
+| 提醒 | 分级和去重、阶段、过期、抖动请求、独立消息摘要 | GPUI 容器、真实抖动、交互、来源覆盖配置 |
+| 网络 | HTTP、GraphQL 和 Task 类型契约 | 客户端、网络请求、天气、GitHub、微信、邮箱 |
 
-## 下一个工作项
+本版没有 SQLite、天气凭据访问、Win11 全量通知接管。未来天气密钥沿用当前用户 Windows 凭据 Isola/QWeather/v1。数据根目录 ~/.lixx/isola。不迁移、不删旧数据。不打包字体、节假日、密钥和运行文件。
 
-先核验 README 的实时模拟命令。P1.2 从 isola-core/src/features/ 的倒计时状态机与测试开始。分开暂停、取消、完成、禁用与隐藏。按业务 elapsed 推进，切换时钟不污染真实状态。按需加入最新 SQLite 结构，不引入迁移。倒计时属于 time 的附加内容，不向一级组件注册表塞入 time.timer。先参照 ENGINEERING.md 的新增步骤。待验证实际共用逻辑后再接秒表与闹钟。
+## 下个可运行里程碑
+
+优先在 Windows 实测打开、失焦、Esc、托盘隐藏、跨年、IANA 时区、冻结后切精度和重复启动。确认点击面板的开关不关闭面板，收起后下方区域可正常点击，检查高 DPI 下文字及投影。随后做 P1.2 的 time/timer，放在 isola-components/src/time 内，不作为一级岛组件。
+
+先写暂停、恢复、取消、完成、禁用与隐藏测试。用业务 elapsed 或截止时间计算剩余量，避免按帧减一。接入单次唤醒并在完成时释放注册项。切换真实和模拟时钟不能混用经过时长。完成提醒先用通用 Center 模型，接线后再实现视觉效果。闹钟保存计划，禁用取消调度。倒计时禁用清理当前任务，保留上次设定时长。
+
+## 验证边界
+
+Linux 可验证工作区测试、临时目录文件协议、宏诊断、格式和 Clippy。Windows MSVC 目标 check 与 Clippy 不包含链接。CI 和实机结果单独记录，不能将本地交叉检查写成真实 Windows 运行验证。模拟的命名通知在本地测试里显式发送 Reload 替代。桌面外观、帧率、空闲 CPU 和内存尚待实测。

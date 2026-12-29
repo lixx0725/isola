@@ -5,16 +5,11 @@ use std::sync::LazyLock;
 
 /// 程序内部的稳定标识，不按枚举顺序序列化。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum SettingId {
-    /// 时间组件开关。
-    TimeEnabled,
-    /// 三位毫秒。
-    Milliseconds,
-    /// 本地字体。
-    FontFamily,
-}
+pub struct SettingId(pub(crate) &'static str);
+mod behavior;
+pub use behavior::{Delay, Motion, MotionMode, Notification, Preview, Shake};
 mod preferences;
-pub use preferences::{Appearance, Font, Preferences, Time};
+pub use preferences::{Appearance, Font, Preferences};
 /// CLI 与窗口共用的输入类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editor {
@@ -22,6 +17,10 @@ pub enum Editor {
     Toggle,
     /// UTF-8 文本。
     Text,
+    /// 正时长，文本形式如 260ms。
+    Duration,
+    /// 枚举及可选的整数参数。
+    Choice(&'static [Variant]),
 }
 /// 区分用户操作与程序状态写入。
 #[derive(Clone, Copy)]
@@ -59,8 +58,10 @@ pub struct Setting {
     pub id: SettingId,
     /// TOML 规范键。
     pub key: &'static str,
-    /// 仅供命令行使用，空串表示无别名。
-    pub alias: &'static str,
+    /// 仅供命令行使用，多个别名指向同一描述。
+    pub aliases: &'static [&'static str],
+    /// 从字段文档生成 CLI 与窗口共用的帮助。
+    pub description: &'static str,
     /// 展示用标题。
     pub title: &'static str,
     /// 输入类型及范围。
@@ -86,6 +87,13 @@ pub struct Setting {
 static REGISTRY: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let mut out = Vec::new();
     Preferences::collect_settings(&mut out);
+    // 设计约定：小型静态清单只在初始化检查冲突，查询不维护第二份索引。
+    let mut seen = std::collections::HashSet::new();
+    for entry in &out {
+        for key in std::iter::once(entry.key).chain(entry.aliases.iter().copied()) {
+            assert!(seen.insert(key), "Duplicate setting key: {key}");
+        }
+    }
     out.sort_by_key(|s| s.key);
     out
 });
@@ -106,7 +114,7 @@ impl SettingId {
 pub fn resolve(key: &str) -> Option<&'static Setting> {
     registry()
         .iter()
-        .find(|s| s.cli && !key.is_empty() && (key == s.key || key == s.alias))
+        .find(|s| s.cli && !key.is_empty() && (key == s.key || s.aliases.contains(&key)))
 }
 impl Setting {
     /// 单项读取，不序列化整个配置。
@@ -129,6 +137,12 @@ pub struct Edit {
 /// TOML 和交互式编辑共用业务校验。
 pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
     let mut errors = Vec::new();
+    if p.system.time.zone().is_err() {
+        errors.push(Issue {
+            id: preferences::ClockConfig::TIMEZONE,
+            code: Code::InvalidValue,
+        });
+    }
     if let Err(report) = p.validate() {
         for (path, _) in report.iter() {
             let key = path.to_string();
@@ -142,10 +156,18 @@ pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
             });
         }
     }
+    if let Shake::On(n) = p.notification.shake
+        && !(1..=5).contains(&n)
+    {
+        errors.push(Issue {
+            id: Notification::SHAKE,
+            code: Code::Range,
+        });
+    }
     let name = &p.appearance.font.family;
     if name.trim().is_empty() || name.chars().any(char::is_control) {
         errors.push(Issue {
-            id: SettingId::FontFamily,
+            id: Font::FAMILY,
             code: Code::InvalidValue,
         });
     }
@@ -192,20 +214,23 @@ pub fn candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::Time;
     #[test]
     fn registration_is_unique() {
         let mut keys = std::collections::HashSet::new();
         let mut ids = std::collections::HashSet::new();
         for f in registry() {
             assert!(keys.insert(f.key) && ids.insert(f.id));
-            assert!(f.alias.is_empty() || keys.insert(f.alias));
+            for alias in f.aliases {
+                assert!(keys.insert(alias));
+            }
         }
-        assert_eq!(resolve("time.ms").unwrap().id, SettingId::Milliseconds);
+        assert_eq!(resolve("time.ms").unwrap().id, Time::MILLISECONDS);
     }
     #[test]
     fn quick_cli_and_settings_agree() {
         let edit = Edit {
-            id: SettingId::Milliseconds,
+            id: Time::MILLISECONDS,
             value: Some(true.into()),
         };
         for src in [Source::Cli, Source::Quick, Source::Settings] {
@@ -219,15 +244,15 @@ mod tests {
         let p = Preferences::default();
         let bad = [
             Edit {
-                id: SettingId::TimeEnabled,
+                id: Time::ENABLED,
                 value: Some(false.into()),
             },
             Edit {
-                id: SettingId::FontFamily,
+                id: Font::FAMILY,
                 value: Some(" ".into()),
             },
             Edit {
-                id: SettingId::Milliseconds,
+                id: Time::MILLISECONDS,
                 value: Some(42.into()),
             },
         ];
@@ -242,6 +267,17 @@ mod tests {
     fn font_bound_has_stable_id() {
         let mut p = Preferences::default();
         p.appearance.font.family = "字".repeat(97);
-        assert_eq!(check(&p).unwrap_err()[0].id, SettingId::FontFamily);
+        assert_eq!(check(&p).unwrap_err()[0].id, Font::FAMILY);
     }
+}
+
+/// 一个可选值。首版只支持无参或单个 usize 参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Variant {
+    /// 与 serde 的小写持久化名称一致。
+    pub name: &'static str,
+    /// 用户可读提示。
+    pub label: &'static str,
+    /// 需要额外提供整数。
+    pub number: bool,
 }

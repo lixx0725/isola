@@ -7,6 +7,13 @@
 | time.enabled | 无 | true | 布尔值，CLI、未来设置页。false 释放时间刷新，托盘保留 |
 | time.milliseconds | time.ms | false | 布尔值，CLI、托盘、未来设置页。秒始终显示 |
 | appearance.font.family | font.family | Maple Mono NF CN | 1 到 96 个字符，不全为空白且不含控制符。CLI、未来设置页 |
+| system.time.timezone | tz | system | system 或有效 IANA 时区名。切换时区保持绝对时间点 |
+| motion.mode | 无 | system | system、full、reduced、off。已供提醒策略读取 |
+| notification.enabled | 无 | true | 全局静默通知权限 |
+| notification.shake | 无 | { on = 2 } | "off" 或 { on = 1 } 至 { on = 5 } |
+| preview.enabled | 无 | true | 供未来摘要使用 |
+| preview.delay | 无 | 260ms | 正时长，1ms 至 60s，毫秒精度 |
+| preview.dismiss_delay | 无 | 180ms | 同上 |
 
 isola config 与 isola cfg 等价。省略参数列出公开项，只给键则读取，附带值写入，--unset 删除显式值并恢复默认。布尔值采用 true 或 false。只读查询不会创建文件。check 校验实际文件，文件不存在时报错。mock time HH:mm:ss 为独立样例。实时 freeze、advance、resume 切换业务时钟并沿用当前精度，无需改动 config.toml。
 
@@ -17,3 +24,19 @@ isola config 与 isola cfg 等价。省略参数列出公开项，只给键则�
 - config.lock 用于并发修改互斥，存在不代表有进程持锁。
 - runtime/mock-owner.lock 由运行实例独占。runtime/mock-time.txt 保存模拟起点和推进毫秒数，旁路锁串行化并发推进。resume 删除快照，下一次启动也清除快照。不可用时真实时间仍可运行。
 - mock time status 读取当前会话的目标时间。命名事件通知是异步的，CLI 成功表示已通知，不保证显示器已经呈现。模拟过程中无岛上标记。实时操作需要本机桌面实例；mock list 和离线读数不依赖桌面。
+
+## 开发者示例
+
+```powershell
+isola cfg notification.shake --info
+isola cfg notification.shake on 4
+isola cfg notification.shake off
+isola cfg motion.mode -i
+isola cfg preview.delay 0.26s
+isola cfg tz Asia/Shanghai
+isola cfg tz --unset
+```
+
+交互模式使用终端编号或选项名，空行取消。标准输入或错误输出重定向时拒绝交互。未启用 CLI 权限的字段不出现在列表中。枚举按 serde lowercase 外部标记保存。SettingValue 只生成无参和单个 usize 载荷的选项，复杂对象需要单独的编辑器。时长使用透明 Delay 新类型，序列化规范值为整数毫秒加 ms。编辑器入口的值和 TOML 回读必须等价。
+
+设置描述按规范键排序保存在单份 Vec 中。逗号分隔的 alias 只在入口匹配，冲突由注册检查和测试捕获。SettingId 由字段常量生成，例如 Time::MILLISECONDS，不能把任意外部字符串直接当作受信键。字段文档成为 --info 说明。新能力即使未装配，也必须在说明中标明当前生效范围。

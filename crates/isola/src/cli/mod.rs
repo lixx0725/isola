@@ -1,7 +1,8 @@
 //! 只处理命令格式与输出。字段赋值、权限和业务校验由核心负责。
+mod editor;
 use crate::{app::action::Action, config, mock};
 use clap::{Parser, Subcommand};
-use isola_core::config::{Edit, Editor, Source, resolve};
+use isola_components::config::{Edit, Source, resolve};
 use std::path::Path;
 
 /// 可选子命令，版本与清单一致。
@@ -23,7 +24,13 @@ pub enum Command {
         key: Option<String>,
         /// 新值，省略时查询。
         #[arg(conflicts_with = "unset")]
-        value: Option<String>,
+        value: Vec<String>,
+        /// 显示字段说明、别名和可选项。
+        #[arg(long,requires="key",conflicts_with_all=["value","unset","interactive"])]
+        info: bool,
+        /// 在终端交互式编辑。
+        #[arg(short,long,requires="key",conflicts_with_all=["value","unset"])]
+        interactive: bool,
         /// 恢复内置默认值。
         #[arg(long, requires = "key")]
         unset: bool,
@@ -58,10 +65,16 @@ impl Command {
                 Ok("Configuration valid".into())
             }
             Self::Mock { provider, args } => mock::dispatch(path, &provider, &args),
-            Self::Config { key, value, unset } => {
+            Self::Config {
+                key,
+                value,
+                unset,
+                info,
+                interactive,
+            } => {
                 let Some(key) = key else {
                     let p = config::load(path)?;
-                    return Ok(isola_core::config::registry()
+                    return Ok(isola_components::config::registry()
                         .iter()
                         .filter(|f| f.cli && !f.sensitive)
                         .map(|f| format!("{} = {}", f.key, f.value(&p)))
@@ -69,15 +82,19 @@ impl Command {
                         .join("\n"));
                 };
                 let field = resolve(&key).ok_or("Unknown setting")?;
-                let p = if value.is_some() || unset {
-                    let value = match (value, field.editor) {
-                        (None, _) => None,
-                        (Some(text), Editor::Toggle) => Some(
-                            text.parse::<bool>()
-                                .map_err(|_| "Expected true or false")?
-                                .into(),
-                        ),
-                        (Some(text), Editor::Text) => Some(text.into()),
+                if info {
+                    return Ok(editor::help(field));
+                }
+                let value = if interactive {
+                    editor::interactive(field)?
+                } else {
+                    value
+                };
+                let p = if !value.is_empty() || unset {
+                    let value = if unset {
+                        None
+                    } else {
+                        Some(editor::parse(field.editor, &value)?)
                     };
                     let next = Action::Apply(
                         Source::Cli,
@@ -117,6 +134,30 @@ mod tests {
         };
         assert_eq!(run(&["isola", "cfg", "time.ms"]).unwrap(), "false");
         assert!(!path.exists());
+        assert!(
+            run(&["isola", "cfg", "notification.shake", "--info"])
+                .unwrap()
+                .contains("on <n>")
+        );
+        assert_eq!(
+            run(&["isola", "cfg", "notification.shake", "on", "4"]).unwrap(),
+            r#"{"on":4}"#
+        );
+        assert!(run(&["isola", "cfg", "notification.shake", "on", "6"]).is_err());
+        assert_eq!(
+            run(&["isola", "cfg", "notification.shake"]).unwrap(),
+            r#"{"on":4}"#
+        );
+        assert_eq!(
+            run(&["isola", "cfg", "notification.shake", "off"]).unwrap(),
+            r#""off""#
+        );
+        assert_eq!(
+            run(&["isola", "cfg", "preview.delay", "1s"]).unwrap(),
+            r#""1000ms""#
+        );
+        assert!(run(&["isola", "cfg", "preview.delay", "0ms"]).is_err());
+        assert!(run(&["isola", "cfg", "motion.mode", "reduced"]).is_ok());
         assert_eq!(run(&["isola", "cfg", "time.ms", "true"]).unwrap(), "true");
         assert!(run(&["isola", "cfg", "time.ms", "invalid"]).is_err());
         assert_eq!(

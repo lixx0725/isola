@@ -1,6 +1,6 @@
 //! 用户意图在写锁内转成字段变更，调用者只在成功后更新界面。
 use crate::config;
-use isola_core::{
+use isola_components::{
     Preferences,
     config::{Edit, Source},
 };
@@ -22,7 +22,7 @@ impl Action {
             #[cfg(any(windows, test))]
             Self::ToggleMilliseconds => config::commit(path, Source::Quick, |p| {
                 vec![Edit {
-                    id: isola_core::config::SettingId::Milliseconds,
+                    id: isola_components::time::Time::MILLISECONDS,
                     value: Some((!p.time.milliseconds).into()),
                 }]
             }),

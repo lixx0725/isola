@@ -1,0 +1,21 @@
+[package]
+name = "isola-components"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+isola-core.workspace = true
+isola-runtime.workspace = true
+isola-macros.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+garde.workspace = true
+jiff.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+gpui.workspace = true
+isola-ui.workspace = true
+
+[lints]
+workspace = true

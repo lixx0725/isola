@@ -39,3 +39,35 @@ pub(crate) fn dispatch(
         .ok_or("Unknown mock provider. Try mock list")?;
     source.execute(&Session::new(path), args)
 }
+
+/// 设计约定：真实时钟持有进程内基准。恢复时复用同一实例，不重置经过时长。
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(crate) struct Sources {
+    pub(crate) real: isola_core::services::AppServices,
+    frozen: Option<isola_core::services::time::MockClock>,
+}
+#[cfg(any(windows, test))]
+impl Sources {
+    /// 配置改变时复用当前时钟，禁止重置模拟进度。
+    pub(crate) fn current(&self) -> isola_core::services::AppServices {
+        self.frozen
+            .clone()
+            .map_or_else(|| self.real.clone(), isola_core::services::AppServices::new)
+    }
+    /// 只有来源实际改变才通知视图，读取错误保留当前快照。
+    pub(crate) fn reload(
+        &mut self,
+        session: &Session,
+    ) -> std::io::Result<Option<isola_core::services::AppServices>> {
+        let next = session.read()?;
+        if next == self.frozen {
+            return Ok(None);
+        }
+        self.frozen = next.clone();
+        Ok(Some(next.map_or_else(
+            || self.real.clone(),
+            isola_core::services::AppServices::new,
+        )))
+    }
+}

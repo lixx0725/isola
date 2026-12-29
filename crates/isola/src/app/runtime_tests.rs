@@ -41,7 +41,6 @@ fn external_edits_are_observed_after_watcher_start() {
     assert!(!receive(&updates).time.enabled);
 }
 
-use isola_core::services::time::Clock;
 /// CLI 模拟入口和运行时共享真实文件协议，不操作用户目录。
 #[test]
 fn mock_updates_do_not_write_preferences() {
@@ -58,7 +57,8 @@ fn mock_updates_do_not_write_preferences() {
     };
     assert!(run(&["freeze", "2026-12-31T23:59:59"]).is_err());
     let (worker, events) = start(path.clone(), p).unwrap();
-    run(&["freeze", "2026-12-31T23:59:59"]).unwrap();
+    assert!(!worker.initial.time().frozen);
+    run(&["freeze", "2026-12-31", "23:59:59"]).unwrap();
     run(&["advance", "2s"]).unwrap();
     assert!(run(&["advance", "0s"]).is_err());
     worker.commands.send(Signal::Reload).unwrap();
@@ -66,12 +66,12 @@ fn mock_updates_do_not_write_preferences() {
     drop(worker);
     let mut value = None;
     while let Ok(event) = events.try_recv() {
-        if let Event::Clock(clock) = event {
-            value = clock
+        if let Event::Services(clock) = event {
+            value = Some(clock)
         }
     }
-    let clock = value.unwrap().sample();
-    assert_eq!(clock.local.to_string(), "2027-01-01T00:00:01");
+    let clock = value.unwrap().time();
+    assert_eq!(clock.now.datetime().to_string(), "2027-01-01T00:00:01");
     assert_eq!(clock.elapsed, Duration::from_secs(2));
     assert!(run(&["status"]).is_err());
     let session = Session::new(&path);
@@ -81,4 +81,30 @@ fn mock_updates_do_not_write_preferences() {
     run(&["advance", "10ms"]).unwrap();
     assert_eq!(run(&["resume"]).unwrap(), "System clock");
     assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn freeze_uses_configured_zone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[system.time]\ntimezone='Asia/Shanghai'\n").unwrap();
+    let session = Session::new(&path);
+    let _owner = session.open().unwrap();
+    let freeze = |args: &[&str]| {
+        crate::mock::dispatch(
+            &path,
+            "time",
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    freeze(&["freeze", "2027-01-01", "07:59:50"]).unwrap();
+    let start = session.read().unwrap().unwrap();
+    assert_eq!(
+        start.start().timestamp().to_string(),
+        "2026-12-31T23:59:50Z"
+    );
+    assert!(freeze(&["freeze", "2027-02-29", "07:59:50"]).is_err());
+    assert_eq!(session.read().unwrap().unwrap(), start);
+    std::fs::write(&path, "[system.time]\ntimezone='UTC'\n").unwrap();
+    assert_eq!(freeze(&["status"]).unwrap(), "Frozen 2026-12-31T23:59:50");
 }

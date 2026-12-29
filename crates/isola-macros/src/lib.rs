@@ -12,6 +12,57 @@ pub fn settings(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// 为小写枚举生成选择列表，复杂结构需显式设计专用编辑器。
+#[proc_macro_derive(SettingValue)]
+pub fn setting_value(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let name = input.ident;
+    let syn::Data::Enum(data) = input.data else {
+        return Error::new_spanned(name, "expected enum")
+            .into_compile_error()
+            .into();
+    };
+    let mut values = Vec::new();
+    for variant in data.variants {
+        let key = variant.ident.to_string().to_lowercase();
+        let number = match variant.fields {
+            syn::Fields::Unit => false,
+            syn::Fields::Unnamed(fields)
+                if fields.unnamed.len() == 1
+                    && matches!(&fields.unnamed[0].ty,syn::Type::Path(p) if p.path.is_ident("usize")) =>
+            {
+                true
+            }
+            _ => {
+                return Error::new_spanned(variant.ident, "expected unit or (usize)")
+                    .into_compile_error()
+                    .into();
+            }
+        };
+        let label = variant
+            .attrs
+            .iter()
+            .find_map(|a| {
+                if a.path().is_ident("doc")
+                    && let syn::Meta::NameValue(v) = &a.meta
+                    && let syn::Expr::Lit(l) = &v.value
+                    && let syn::Lit::Str(s) = &l.lit
+                {
+                    Some(s.value().trim().to_owned())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| key.clone());
+        values.push(quote::quote! {crate::config::Variant{name:#key,label:#label,number:#number}});
+    }
+    quote::quote! {impl #name {
+        /// 与枚举声明顺序一致的选项。
+        pub const OPTIONS:&'static [crate::config::Variant]=&[#(#values),*];
+    }}
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

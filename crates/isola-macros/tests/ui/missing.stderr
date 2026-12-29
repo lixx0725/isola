@@ -1,4 +1,4 @@
-error: expected group or id, title and editor
+error: expected group or title and editor
  --> tests/ui/missing.rs:5:5
   |
 5 |     field: bool,

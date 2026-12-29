@@ -14,8 +14,8 @@ pub(super) struct Root {
 pub(super) struct Options {
     /// 递归分组。
     pub group: bool,
-    /// 稳定标识。
-    pub id: Option<syn::Path>,
+    /// 显式开放命令行。
+    pub cli: bool,
     /// 标题。
     pub title: Option<String>,
     /// 编辑器表达式。
@@ -28,8 +28,7 @@ pub(super) struct Options {
     pub sensitive: bool,
     /// 仅内部可用。
     pub internal: bool,
-    /// 排除命令行。
-    pub no_cli: bool,
+
     /// 排除界面。
     pub no_ui: bool,
 }

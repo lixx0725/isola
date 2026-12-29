@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+isola-components.workspace = true
 clap = { version = "4", features = ["derive"] }
 toml_edit = "0.25"
 serde_json.workspace = true

@@ -7,3 +7,20 @@ milliseconds = false
 [appearance.font]
 # 本地字体，不随程序分发。
 family = "Maple Mono NF CN"
+
+# 以下为公共策略，具体展示随对应能力接入。
+[motion]
+mode = "system"
+
+[notification]
+enabled = true
+shake = { on = 2 }
+
+[preview]
+enabled = true
+delay = "260ms"
+dismiss_delay = "180ms"
+
+[system.time]
+# system 跟随系统，也可使用 Asia/Shanghai 等 IANA 时区名。
+timezone = "system"

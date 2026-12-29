@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, point, px, size,
 };
-use isola_core::services::AppServices;
+
 use isola_platform::{Desktop, DesktopAction};
 use isola_ui::{HEIGHT, Island, PAD, WIDTH};
 
@@ -66,12 +66,15 @@ pub fn run(
             ..Default::default()
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let real = AppServices::default();
-        let initial = real.clone();
+        let initial = monitor.initial.clone();
+        let controls = monitor.commands.clone();
         let result = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 Island::new(
                     prefs,
+                    isola_components::register_components(move || {
+                        let _ = controls.send(Signal::Toggle);
+                    }),
                     initial,
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|h| {
@@ -102,8 +105,7 @@ pub fn run(
                 while let Ok(event) = updates.recv().await {
                     let p = match event {
                         Event::Preferences(p) => p,
-                        Event::Clock(clock) => {
-                            let services = clock.map_or_else(|| real.clone(), AppServices::new);
+                        Event::Services(services) => {
                             if handle
                                 .update(cx, |view, _, cx| view.set_services(services, cx))
                                 .is_err()

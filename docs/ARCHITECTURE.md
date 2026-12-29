@@ -1,4 +1,4 @@
-# P1.1.5 工程导览
+# P1.1.6 工程导览
 
 时钟服务始终独立于时间组件。窗口只知道注册项支持 Compact，不知道读数如何构成。目录均相对 crates/。
 
@@ -11,15 +11,18 @@
 | isola/src/mock/ | 提供者注册、场景语法、临时会话文件 |
 | isola-core/src/services/ | AppServices、FrameSnapshot、Clock、SystemClock、MockClock |
 | isola-core/src/component/ | 身份、描述、生命周期、泛型注册表、刷新需求合并 |
-| isola-core/src/features/time.rs | Readout 负责格式化和时间组件刷新策略，不属于持久设置 |
-| isola-core/src/config/、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
-| isola-ui/src/components/ | 视图注册、Compact 与 RenderContext、time 的生命周期与绘制 |
+| isola-components/src/time/readout.rs | Readout 负责格式化和时间组件刷新策略，不属于持久设置 |
+| isola-components/src/config/、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
+| isola-ui/src/components/ | Compact、Panel、Preview 与 RenderContext 展示契约 |
 | isola-ui/src/island/、layout.rs、theme.rs | 可见行、外壳、命中区、统一唤醒与字体解析 |
 | isola-platform/src/ | 会话命名事件、控制台、托盘、Win32 区域与句柄 |
+| isola-components/src/lib.rs、time/ | 显式装配、时间配置、视图生命周期、紧凑内容和面板 |
+| isola-runtime/src/ | schedule、notice、message 与 Task 契约 |
+| isola-core/src/event.rs、services/network.rs | 公共事件、驻留原因、网络接口 |
 
 ## 组件路径
 
-1. desktop 装配真实时钟与窗口。Island::new 调用 register_components。ComponentRegistry 保存每个组件一次，拒绝重复或空身份。当前只注册 time。
+1. desktop 装配真实时钟与窗口。宿主将 register_components 的结果传给 Island::new。ComponentRegistry 保存每个组件一次，拒绝重复或空身份。当前只注册 time。
 2. reconcile 对比已激活状态与 descriptor.enabled。首次启用调用 activate，持续启用调用 update，停用调用 deactivate。销毁时逆序释放剩余活动项。ComponentContext 仅借用已校验配置和共享服务。托盘显隐不改变启用状态。
 3. rebuild 按活动顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
 4. 每帧只采样一次。RenderContext 借用 FrameSnapshot 和 Theme。组件构建内部元素并返回 Refresh。外壳只组合容器，取最早唤醒，最多持有一个定时任务。隐藏、禁用、换源会撤销旧任务。只读 UI 时刻始终使用 Instant。
@@ -28,8 +31,8 @@
 
 CLI resolve → Action::Apply → config::commit。托盘 Precision → Signal::Toggle → Action::ToggleMilliseconds → 同一 commit。旁路锁内读最新快照，校验候选，toml_edit 修改目标字段，回读比较后原子替换。Windows 命名事件唤醒配置线程。手动保存由 notify 监听父目录，150ms 防抖。重复快照不下发，错误保留最后有效状态。Event::Preferences 到 UI 后统一刷新托盘和组件。Source::Settings 已有测试，但尚无设置窗口。
 
-独立的模拟通路为 CLI → MockProvider → Session → 命名 Reload → Event::Clock → set_services。快照保存完整起点与累计推进量，合并通知不会丢步。恢复复用原始真实时钟。elapsed 只在同一时间源内可比较。未来计时任务必须区分时间线，不能把模拟任务写回真实数据。
+独立的模拟通路为 CLI → MockProvider → Session → 命名 Reload → Sources → Event::Services → set_services。快照保存完整起点与累计推进量，合并通知不会丢步。恢复复用原始真实时钟。elapsed 只在同一时间源内可比较。未来计时任务必须区分时间线，不能把模拟任务写回真实数据。
 
 ## 资源回收
 
-应用退出时 Monitor 发送 Stop 并回收后台线程。桌面单实例事件唤醒等待线程，托盘析构解除回调，操作系统释放会话文件锁。无后台秒轮询。业务时间使用本地 DateTime，不适合直接推导跨时区绝对截止时刻，接入闹钟时单独设计。
+应用退出时 Monitor 发送 Stop 并回收后台线程。桌面单实例事件唤醒等待线程，托盘析构解除回调，操作系统释放会话文件锁。无后台秒轮询。业务时间使用 ZonedDateTime。跨区比较用 Timestamp，规则见 RUNTIME.md。

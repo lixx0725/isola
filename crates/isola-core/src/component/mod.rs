@@ -1,6 +1,6 @@
 //! 组件描述与运行时生命周期。注册表不依赖 GPUI。
 mod registry;
-use crate::{Preferences, services::AppServices};
+use crate::services::AppServices;
 pub use registry::ComponentRegistry;
 use std::time::Duration;
 
@@ -9,29 +9,29 @@ use std::time::Duration;
 pub struct ComponentId(pub &'static str);
 /// 每个组件在注册期间提供一份不可变描述。
 #[derive(Clone, Copy)]
-pub struct ComponentDescriptor {
+pub struct ComponentDescriptor<P> {
     /// 稳定身份。
     pub id: ComponentId,
     /// 人类可读的名称。
     pub name: &'static str,
     /// 从已校验快照获取启用状态。
-    pub enabled: fn(&Preferences) -> bool,
+    pub enabled: fn(&P) -> bool,
 }
 /// 只在生命周期回调内借用，不存储窗口或全局可变状态。
-pub struct ComponentContext<'a> {
+pub struct ComponentContext<'a, P> {
     /// 共享数据服务。
     pub services: &'a AppServices,
     /// 当前生效的配置。
-    pub preferences: &'a Preferences,
+    pub preferences: &'a P,
 }
 /// 注册项拥有资源，重复快照不会再次启动同一实例。
-pub trait Component {
+pub trait Component<P> {
     /// 身份在组件生命周期中保持稳定。
-    fn descriptor(&self) -> ComponentDescriptor;
+    fn descriptor(&self) -> ComponentDescriptor<P>;
     /// 从禁用转为启用时执行。
-    fn activate(&mut self, cx: &ComponentContext<'_>);
+    fn activate(&mut self, cx: &ComponentContext<'_, P>);
     /// 配置或时间源已变化。
-    fn update(&mut self, cx: &ComponentContext<'_>);
+    fn update(&mut self, cx: &ComponentContext<'_, P>);
     /// 停用与注册表析构时释放资源。
     fn deactivate(&mut self);
 }

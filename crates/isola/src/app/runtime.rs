@@ -1,6 +1,7 @@
 //! 单线程串行化磁盘通知和托盘命令。文件监听回调不读盘。
 use crate::{app::action::Action, config, mock::session::Session};
-use isola_core::{Preferences, services::time::MockClock};
+use isola_components::Preferences;
+use isola_core::services::AppServices;
 use notify::{RecursiveMode, Watcher};
 use std::{
     io,
@@ -14,8 +15,8 @@ use std::{
 pub(crate) enum Event {
     /// 设置事务成功或用户保存了有效文件。
     Preferences(Preferences),
-    /// 桌面模拟时钟更新，None 表示恢复真实时间。
-    Clock(Option<MockClock>),
+    /// 完整服务快照，接收方无需区分数据来源。
+    Services(AppServices),
 }
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
@@ -30,6 +31,8 @@ pub(crate) enum Signal {
 }
 /// 持有停止句柄，不依赖 watcher 自身释放发送端。
 pub(crate) struct Monitor {
+    /// 初始化和恢复共用同一个真实时钟。
+    pub(crate) initial: AppServices,
     /// 唤醒文件线程。
     pub(crate) commands: mpsc::Sender<Signal>,
     /// 应用退出时回收。
@@ -73,11 +76,16 @@ pub(crate) fn start(
     let (commands, rx) = mpsc::channel();
     let tx = commands.clone();
     let (out, updates) = async_channel::unbounded();
+    let mut sources = crate::mock::Sources::default();
+    let initial = sources
+        .real
+        .clone()
+        .with_zone(last.system.time.zone().ok().flatten());
     let worker = thread::Builder::new()
         .name("isola-config".into())
         .spawn(move || {
             let active_session = owner;
-            let mut frozen = None;
+
             let watcher = watch(&path, tx);
             if watcher.is_none() {
                 tracing::warn!(target:"config","File watcher unavailable");
@@ -100,10 +108,15 @@ pub(crate) fn start(
                     Signal::Stop => break,
                     Signal::Reload => {
                         if active_session.is_some() {
-                            match session.read() {
-                                Ok(clock) if clock != frozen => {
-                                    frozen = clock;
-                                    if out.send_blocking(Event::Clock(clock)).is_err() {
+                            match sources.reload(&session) {
+                                Ok(Some(services)) => {
+                                    if out
+                                        .send_blocking(Event::Services(
+                                            services
+                                                .with_zone(last.system.time.zone().ok().flatten()),
+                                        ))
+                                        .is_err()
+                                    {
                                         break;
                                     }
                                 }
@@ -118,6 +131,17 @@ pub(crate) fn start(
                 dirty = false;
                 match result {
                     Ok(next) if next != last => {
+                        if next.system != last.system
+                            && out
+                                .send_blocking(Event::Services(
+                                    sources
+                                        .current()
+                                        .with_zone(next.system.time.zone().ok().flatten()),
+                                ))
+                                .is_err()
+                        {
+                            break;
+                        }
                         last = next.clone();
                         if out.send_blocking(Event::Preferences(next)).is_err() {
                             break;
@@ -133,6 +157,7 @@ pub(crate) fn start(
         })?;
     Ok((
         Monitor {
+            initial,
             commands,
             worker: Some(worker),
         },
