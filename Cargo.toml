@@ -8,7 +8,6 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-tyme4rs = "1.5.3"
 serde_json = "1"
 isola-core = { path = "crates/isola-core" }
 isola-platform = { path = "crates/isola-platform" }
@@ -21,8 +20,6 @@ tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 async-channel = "2.5"
 thiserror = "2"
-unicode-segmentation = "1"
-rusqlite = { version = "0.44", features = ["bundled"] }
 tempfile = "3"
 toml = "1"
 tracing-subscriber = "0.3"

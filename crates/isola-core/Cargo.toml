@@ -7,11 +7,8 @@ publish.workspace = true
 [dependencies]
 garde = { version = "0.23", default-features = false, features = ["derive"] }
 isola-macros = { path = "../isola-macros" }
-unicode-segmentation.workspace = true
-async-channel.workspace = true
 jiff.workspace = true
 serde.workspace = true
-tyme4rs.workspace = true
 serde_json.workspace = true
 
 [lints]

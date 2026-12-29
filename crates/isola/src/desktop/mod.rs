@@ -1,0 +1,156 @@
+//! 将托盘、单实例、控制台和配置线程接入 GPUI 主线程。
+use crate::config;
+use crate::config::monitor;
+use gpui::{
+    App, AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, point, px, size,
+};
+use isola_platform::{Desktop, DesktopAction};
+use isola_ui::{HEIGHT, Island, PAD, WIDTH};
+use monitor::Signal;
+use raw_window_handle::HasWindowHandle;
+use std::{io, path::PathBuf, rc::Rc};
+
+/// 控制台处理器只发送中断信号，退出动作由主线程完成。
+pub fn run(
+    path: PathBuf,
+    interrupts: io::Result<Option<async_channel::Receiver<()>>>,
+) -> io::Result<()> {
+    let Some(desktop) = Desktop::start()? else {
+        return Ok(());
+    };
+    let prefs = config::initialize(&path).unwrap_or_else(|error| {
+        tracing::warn!(target:"config",%error,"Using built-in defaults");
+        Default::default()
+    });
+    let (monitor, updates) = monitor::start(path, prefs.clone())?;
+    let precise = prefs.time.milliseconds;
+    tracing::info!(target:"app",version=env!("CARGO_PKG_VERSION"),"Application started");
+    gpui_platform::application().run(move |cx: &mut App| {
+        match interrupts {
+            Ok(Some(rx)) => cx
+                .spawn(async move |cx| {
+                    if rx.recv().await.is_ok() {
+                        cx.update(|cx| cx.quit());
+                    }
+                })
+                .detach(),
+            Err(_) => tracing::warn!(target:"app","Console interrupts unavailable"),
+            Ok(None) => {}
+        }
+        let Some(display) = cx.primary_display() else {
+            tracing::error!(target:"platform.window","Primary display unavailable");
+            cx.quit();
+            return;
+        };
+        let area = display.visible_bounds();
+        let extent = size(px(WIDTH), px(HEIGHT));
+        let origin = point(
+            area.origin.x + (area.size.width - extent.width) / 2.,
+            area.origin.y + px((f32::from(area.size.height) * 0.07 - PAD).max(0.)),
+        );
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin,
+                size: extent,
+            })),
+            titlebar: None,
+            focus: false,
+            kind: WindowKind::PopUp,
+            inactive_frame_interval: None,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        };
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let result = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                Island::new(
+                    prefs,
+                    |window, boxes| {
+                        HasWindowHandle::window_handle(window).is_ok_and(|h| {
+                            isola_platform::clip_window(h, window.scale_factor(), boxes)
+                        })
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.spawn(async move |cx| {
+            let Ok(handle) = result.await else {
+                tracing::error!(target:"platform.window","Failed to open island");
+                cx.update(|cx| cx.quit());
+                return;
+            };
+            let tray = desktop
+                .tray()
+                .map(Rc::new)
+                .map_err(|_| tracing::warn!(target:"platform.window","Tray unavailable"))
+                .ok();
+            if let Some(icon) = &tray {
+                icon.reflect_precision(precise);
+            }
+            let menu = tray.clone();
+            cx.spawn(async move |cx| {
+                while let Ok(p) = updates.recv().await {
+                    if let Some(icon) = &menu {
+                        icon.reflect_precision(p.time.milliseconds);
+                    }
+                    if handle
+                        .update(cx, |view, window, cx| view.apply(p, window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            let mut visible = true;
+            while let Ok(action) = desktop.actions.recv().await {
+                let next = match action {
+                    DesktopAction::Reload => {
+                        let _ = monitor.commands.send(Signal::Reload);
+                        continue;
+                    }
+                    DesktopAction::Precision => {
+                        let _ = monitor.commands.send(Signal::Toggle);
+                        continue;
+                    }
+                    DesktopAction::Quit => {
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
+                    DesktopAction::Show => true,
+                    DesktopAction::Toggle => !visible,
+                };
+                match handle.update(cx, |view, window, cx| {
+                    let ok = HasWindowHandle::window_handle(window)
+                        .is_ok_and(|h| isola_platform::show_window(h, next));
+                    if ok {
+                        view.set_presented(next, cx);
+                    }
+                    ok
+                }) {
+                    Ok(true) => {
+                        visible = next;
+                        if let Some(icon) = &tray {
+                            icon.reflect(visible);
+                        }
+                    }
+                    Ok(false) => {
+                        tracing::warn!(target:"platform.window","Failed to change visibility")
+                    }
+                    Err(_) => break,
+                }
+            }
+            drop(monitor);
+            drop(desktop);
+        })
+        .detach();
+    });
+    tracing::info!(target:"app","Application stopped");
+    Ok(())
+}

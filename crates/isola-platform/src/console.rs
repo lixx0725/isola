@@ -50,7 +50,6 @@ pub fn console_interrupts() -> io::Result<Option<Receiver<()>>> {
     }
     Ok(Some(receiver))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

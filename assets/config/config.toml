@@ -1,0 +1,9 @@
+# 编辑并保存后自动生效。省略的字段使用内置默认值。
+[time]
+enabled = true
+# 默认显示 HH:mm:ss。开启后以可见帧刷新三位毫秒。
+milliseconds = false
+
+[appearance.font]
+# 本地字体，不随程序分发。
+family = "Maple Mono NF CN"

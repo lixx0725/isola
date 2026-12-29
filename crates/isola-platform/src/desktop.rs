@@ -29,8 +29,8 @@ pub enum DesktopAction {
     Reload,
     /// 托盘单击或菜单切换。
     Toggle,
-    /// 仅在本次进程中隐藏私人标签。
-    Privacy,
+    /// 切换毫秒显示并保存。
+    Precision,
     /// 通过 GPUI 执行正常退出。
     Quit,
 }
@@ -78,9 +78,12 @@ fn named_event(name: &str) -> io::Result<(Arc<OwnedHandle>, bool)> {
 }
 /// 只通知已有实例。没有运行实例时配置留待下次启动加载。
 pub fn notify_preferences() {
-    if let Ok((event, true)) = named_event(&format!("{NAME}.Reload")) {
-        let _ = signal(&event);
-    }
+    let _ = notify_running();
+}
+/// 通知已有实例重读配置。
+pub fn notify_running() -> bool {
+    named_event(&format!("{NAME}.Reload"))
+        .is_ok_and(|(event, existing)| existing && signal(&event).is_ok())
 }
 
 impl Desktop {
@@ -131,9 +134,9 @@ impl Desktop {
     /// 在 GPUI 所在线程创建图标。注册失败不影响时钟运行。
     pub fn tray(&self) -> Result<Tray, Box<dyn std::error::Error>> {
         let toggle = MenuItem::new("隐藏岛", true, None);
-        let privacy = MenuItem::new("开启临时隐私", true, None);
+        let precision = MenuItem::new("开启毫秒显示", true, None);
         let quit = MenuItem::new("退出 Isola", true, None);
-        let menu = Menu::with_items(&[&toggle, &privacy, &quit])?;
+        let menu = Menu::with_items(&[&toggle, &precision, &quit])?;
         let icon = TrayIconBuilder::new()
             .with_icon(clock_icon()?)
             .with_tooltip("Isola")
@@ -141,14 +144,14 @@ impl Desktop {
             .with_menu(Box::new(menu))
             .build()?;
         let toggle_id = toggle.id().clone();
-        let privacy_id = privacy.id().clone();
+        let precision_id = precision.id().clone();
         let quit_id = quit.id().clone();
         let sender = self.tx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
             let action = if event.id == toggle_id {
                 DesktopAction::Toggle
-            } else if event.id == privacy_id {
-                DesktopAction::Privacy
+            } else if event.id == precision_id {
+                DesktopAction::Precision
             } else if event.id == quit_id {
                 DesktopAction::Quit
             } else {
@@ -171,7 +174,7 @@ impl Desktop {
         }));
         Ok(Tray {
             _icon: icon,
-            privacy,
+            precision,
             toggle,
         })
     }
@@ -194,17 +197,17 @@ pub struct Tray {
     _icon: TrayIcon,
     /// 保持菜单文字与主岛可见性同步。
     toggle: MenuItem,
-    /// 临时隐私开关。
-    privacy: MenuItem,
+    /// 毫秒显示开关。
+    precision: MenuItem,
 }
 
 impl Tray {
-    /// 只反映临时开关，不修改用户的持久隐私级别。
-    pub fn reflect_privacy(&self, enabled: bool) {
-        self.privacy.set_text(if enabled {
-            "关闭临时隐私"
+    /// 以最后成功应用的设置更新菜单。
+    pub fn reflect_precision(&self, enabled: bool) {
+        self.precision.set_text(if enabled {
+            "关闭毫秒显示"
         } else {
-            "开启临时隐私"
+            "开启毫秒显示"
         });
     }
     /// 根据当前可见性显示下一步动作。

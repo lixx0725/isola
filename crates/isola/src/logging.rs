@@ -65,16 +65,7 @@ fn subscriber(dir: &Path) -> (impl Subscriber + Send + Sync, WorkerGuard) {
     let filter = tracing_subscriber::filter::filter_fn(|m| {
         matches!(
             m.target(),
-            "app"
-                | "weather"
-                | "config"
-                | "platform.window"
-                | "calendar"
-                | "time.clock"
-                | "time.alarm"
-                | "time.timer"
-                | "time.watch"
-                | "storage"
+            "app" | "config" | "platform.window" | "time.clock"
         ) && *m.level() <= tracing::Level::INFO
     });
     let subscriber = tracing_subscriber::registry().with(
@@ -98,7 +89,7 @@ mod tests {
         let scope = tracing::subscriber::set_default(sub);
         tracing::info!(target: "app", version = env!("CARGO_PKG_VERSION"), "Application started");
         tracing::info!(target: "external", "Filtered event");
-        tracing::info!(target: "time.alarm", count = 2, "Alarm schedules reached");
+        tracing::info!(target: "time.clock", count = 2, "Clock settings applied");
         tracing::debug!(target: "app", "Debug event");
         drop(scope);
         drop(guard);
@@ -109,7 +100,7 @@ mod tests {
         assert_eq!(contents.lines().count(), 2);
         assert!(contents.contains("INFO   app"));
         assert!(contents.contains("Application started"));
-        assert!(contents.contains("time.alarm"));
+        assert!(contents.contains("time.clock"));
         assert!(contents.contains("count=2"));
         assert!(!contents.contains("Filtered event"));
         assert!(!contents.contains("Debug event"));
