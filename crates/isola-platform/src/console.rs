@@ -51,6 +51,31 @@ pub fn console_interrupts() -> io::Result<Option<Receiver<()>>> {
     Ok(Some(receiver))
 }
 
+/// 读取一次控制台按键。借用输入句柄，不切换终端模式，避免取消后遗留状态。
+#[cfg(windows)]
+pub fn selection_key() -> io::Result<u16> {
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE,
+    };
+    loop {
+        let mut record = INPUT_RECORD::default();
+        let mut count = 0;
+        // SAFETY: 标准句柄由系统管理，缓冲区可写入一条记录，调用同步返回。
+        if unsafe { ReadConsoleInputW(GetStdHandle(STD_INPUT_HANDLE), &mut record, 1, &mut count) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if count == 1 && u32::from(record.EventType) == KEY_EVENT {
+            // SAFETY: 已核对联合体判别值，记录来自成功的控制台调用。
+            let key = unsafe { record.Event.KeyEvent };
+            if key.bKeyDown != 0 {
+                return Ok(key.wVirtualKeyCode);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

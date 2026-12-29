@@ -20,6 +20,7 @@ impl Island {
     /// 退出任一聚焦直接按当下内容选择宽度。完成态保留同样的占位。
     pub(crate) fn update_bar(&mut self, now: Instant, wall: i64) {
         use isola_core::presentation::Presence;
+        let mut advance = false;
         if self.alarms.sampled != Some(wall) {
             self.alarms.sampled = Some(wall);
             self.alarms.upcoming = isola_core::reminder::upcoming(
@@ -29,23 +30,41 @@ impl Island {
                 self.prefs.time.alarm.lead_seconds(),
                 self.privacy(),
             );
-            self.alarms.count = self.alarms.upcoming.len();
+            self.alarms.count = if self.alert.compact {
+                1
+            } else {
+                self.alarms.upcoming.len()
+            };
             if self.alarms.count == 0 {
                 self.bell_state = None;
             }
-            if let Some(first) = self.alarms.upcoming.first() {
-                self.alarms.caption = first.time.clone();
+            if self.alert.compact {
+                self.alarms.caption.clear();
+                self.alarms.imminent = true;
+            } else if let Some(first) = self.alarms.upcoming.first() {
+                self.alarms.caption = if first.seconds <= 10 {
+                    format!("{}s", first.seconds)
+                } else {
+                    first.time.clone()
+                };
                 self.alarms.imminent = first.seconds <= 60;
                 if self.bell_state.as_ref().is_none_or(|(time, remain)| {
                     *time != first.time || *remain > 10 && first.seconds <= 10
                 }) {
-                    self.swing = Some(now);
+                    advance = true;
                 }
                 self.bell_state = Some((first.time.clone(), first.seconds));
             } else if self.quick_page == Alarm {
                 self.hide_preview();
                 self.clear_hover(Alarm);
             }
+        }
+        if advance {
+            self.emphasize(
+                Alarm,
+                self.prefs.time.alarm.preview_motion,
+                Priority::Gentle,
+            );
         }
         if let Some(t) = self.timer {
             let age = self
@@ -88,7 +107,9 @@ impl Island {
         });
         let [a, b, c] = motion::combined([clock, timer], len, focus == Some(Watch));
         let a = if self.clock_visible() { a } else { 0. };
-        let alarm_width = if self.presence.visible(Alarm, focus) {
+        let alarm_width = if self.alert.compact && focus.is_none() {
+            38.
+        } else if self.presence.visible(Alarm, focus) {
             76.
         } else {
             0.
@@ -100,7 +121,7 @@ impl Island {
             Calendar => 0.,
             Weather => {
                 if self.weather_visible() && focus.is_none() {
-                    68.
+                    if self.weather.simulated { 80. } else { 68. }
                 } else {
                     0.
                 }
@@ -152,7 +173,8 @@ impl Island {
             );
         }
         if owner.is_none()
-            && !self.reduced
+            && self.effects_allowed()
+            && self.prefs.calendar.motion != isola_core::reminder::Effect::Off
             && let Some(t) = self.calendar.glow(now)
         {
             layer = layer.child(surface::arc(
@@ -236,7 +258,14 @@ impl Island {
             .w(px(w))
             .h_full()
             .overflow_hidden()
-            .opacity((w / 75.).min(1.))
+            .opacity(
+                (w / if page == Alarm && self.alert.compact {
+                    38.
+                } else {
+                    75.
+                })
+                .min(1.),
+            )
             .cursor_pointer()
             .whitespace_nowrap()
             .child(
@@ -390,7 +419,7 @@ impl Island {
                 Countdown => content.when(tw > 0., |d| {
                     d.child(
                         self.slot(Countdown, tw, now, cx)
-                            .child(self.timer_label(zoom)),
+                            .child(self.accent(Countdown, now).child(self.timer_label(zoom))),
                     )
                 }),
                 Watch => content.when(sw > 0., |d| {
@@ -414,13 +443,13 @@ impl Island {
                 Weather => content.when(ww > 0., |d| {
                     d.child(
                         self.slot(Weather, ww, now, cx)
-                            .child(self.weather_readout()),
+                            .child(self.accent(Weather, now).child(self.weather_readout())),
                     )
                 }),
                 Calendar => content.when(dw > 0., |d| {
                     d.child(
                         self.slot(Calendar, dw, now, cx)
-                            .child(self.date_readout(dw)),
+                            .child(self.accent(Calendar, now).child(self.date_readout(dw))),
                     )
                 }),
                 Alarm => content.when(aw > 0., |d| {
@@ -434,13 +463,13 @@ impl Island {
                             } else {
                                 0xffb448
                             }))
-                            .child(surface::bell(if self.reduced || self.quiet {
-                                0.
-                            } else {
-                                self.swing
-                                    .map_or(0., |t| motion::swing(now.saturating_duration_since(t)))
-                            }))
-                            .child(self.alarms.caption.clone()),
+                            .child(
+                                self.accent(Alarm, now)
+                                    .child(surface::bell(self.feedback(Alarm, now).2)),
+                            )
+                            .when(!self.alert.compact, |d| {
+                                d.child(self.alarms.caption.clone())
+                            }),
                     )
                 }),
             };

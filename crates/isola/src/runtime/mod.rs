@@ -131,6 +131,11 @@ fn run(
     let mut timers = Timers::default();
     let mut command = Some(Action::Reload);
     let mut retry = None;
+    // 同时到期的项目逐个获得完整处理窗口。普通计划刷新不重置起点。
+    let mut front = None;
+    let mut started = Instant::now();
+    let mut compact = false;
+    let mut timeout;
     loop {
         let now = ZonedDateTime::now();
         let sec = now.timestamp().as_second();
@@ -140,6 +145,15 @@ fn run(
             .iter()
             .any(|a| a.rule.enabled && a.scheduled.is_some_and(|d| d <= sec))
             || state.deferred.first().is_some_and(|a| a.token.wake <= sec);
+        let automatic = settings.phase(started.elapsed().as_secs()).0
+            == isola_core::reminder::Phase::Missed
+            && command.is_none()
+            && compact
+            && retry.is_none()
+            && front.is_some();
+        if automatic && let Some(token) = front {
+            command = Some(Action::Respond(token, isola_core::reminder::Response::Stop));
+        }
         let response = matches!(command, Some(Action::Respond(..)));
         let requested = matches!(
             command,
@@ -172,6 +186,10 @@ fn run(
                             PlanSource::Committed
                         };
                     }
+                    if automatic && let Some(item) = state.alerts.first() {
+                        let _ = out.try_send(Event::Missed(item.alarm));
+                        tracing::info!(target:"time.alarm","Reminder expired");
+                    }
                     if next.deferred != state.deferred {
                         let _ = out.try_send(Event::Deferred(next.deferred.clone()));
                     }
@@ -184,6 +202,7 @@ fn run(
                             Action::Save(..) => "save",
                             Action::Delete(_) => "delete",
                             Action::Skip(..) => "skip",
+                            Action::Respond(..) if automatic => "expire",
                             Action::Respond(_, isola_core::reminder::Response::Stop) => "stop",
                             Action::Respond(..) => "snooze",
                             _ => "reload",
@@ -207,6 +226,27 @@ fn run(
                 }
             }
         }
+        let key = state.alerts.first().map(|a| a.token);
+        if front != key {
+            front = key;
+            started = Instant::now();
+            compact = false;
+        }
+        timeout = None;
+        if let Some(token) = front {
+            use isola_core::reminder::Phase;
+            let (phase, at) = settings.phase(started.elapsed().as_secs());
+            let small = phase != Phase::Takeover;
+            if compact != small {
+                compact = small;
+                let _ = out.try_send(Event::Compact(token, small));
+            }
+            if retry.is_none() {
+                timeout = at
+                    .map(|s| started + Duration::from_secs(s))
+                    .or_else(|| (phase == Phase::Missed).then_some(started));
+            }
+        }
         let plan = entries(&state.rows, &now);
         let wall = scheduler::boundary(&plan, sec, settings.lead_seconds())
             .into_iter()
@@ -227,6 +267,7 @@ fn run(
                 .schedule
                 .next_at()
                 .into_iter()
+                .chain(timeout)
                 .chain(timers.retry)
                 .chain(retry)
                 .min();
@@ -274,7 +315,8 @@ fn run(
                 }
                 // 尚未到达墙上时间节点时只检查计时，不重建计划或唤醒窗口。
                 Err(mpsc::RecvTimeoutError::Timeout)
-                    if wall.is_none_or(|t| jiff::Timestamp::now().as_second() < t)
+                    if timeout.is_none_or(|t| Instant::now() < t)
+                        && wall.is_none_or(|t| jiff::Timestamp::now().as_second() < t)
                         && retry.is_none_or(|t| Instant::now() < t)
                         && jiff::Timestamp::now().as_second() >= sec =>
                 {
@@ -397,4 +439,57 @@ fn restart_delivers_and_acknowledges_one_pending_alert() {
     drop(runtime);
     let (_runtime, c) = start(path, AlarmSettings::default());
     assert!(matches!(c.events.recv_blocking(), Ok(Event::Plan(..))));
+}
+
+/// 不依赖渲染帧或用户输入，自动到期只清理本次发生。
+#[test]
+fn timeout_commits_before_missed_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("isola.db");
+    let mut db = Store::open(&path).unwrap();
+    let before = "2026-12-26T07:29:00Z[UTC]".parse().unwrap();
+    let due = "2026-12-26T07:30:00Z[UTC]".parse().unwrap();
+    let add = Action::Save(
+        None,
+        isola_core::alarm::Rule {
+            minute: 450,
+            days: 0,
+            enabled: true,
+            label: String::new(),
+        },
+    );
+    db.update(Some(&add), &before, 10).unwrap();
+    db.update(None, &due, 10).unwrap();
+    drop(db);
+    let (runtime, c) = start(
+        path.clone(),
+        AlarmSettings {
+            takeover_seconds: 0,
+            marker_seconds: 0,
+            ..Default::default()
+        },
+    );
+    let end = Instant::now() + Duration::from_secs(3);
+    let mut compact = false;
+    let mut missed = false;
+    while Instant::now() < end {
+        match c.events.try_recv() {
+            Ok(Event::Compact(_, true)) => compact = true,
+            Ok(Event::Missed(_)) => {
+                missed = true;
+                break;
+            }
+            _ => thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    assert!(compact && missed);
+    drop(runtime);
+    assert!(
+        Store::open(&path)
+            .unwrap()
+            .update(None, &due, 10)
+            .unwrap()
+            .alerts
+            .is_empty()
+    );
 }

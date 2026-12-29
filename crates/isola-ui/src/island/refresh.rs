@@ -21,6 +21,7 @@ impl Island {
                 .actions
                 .send(isola_core::scheduler::Action::Hold(next.time.timer.hold()));
         }
+        self.policy_at = None;
         self.failed = false;
         self.reduced = next.motion.reduced((self.animations)());
         if changes.contains(SettingId::ClockMilliseconds) {
@@ -29,9 +30,7 @@ impl Island {
                 Instant::now(),
             );
         }
-        if changes.contains(SettingId::AlarmAdvanceMinutes)
-            || changes.contains(SettingId::AlarmSnoozeMinutes)
-        {
+        if old.time.alarm != next.time.alarm {
             let _ = self
                 .actions
                 .send(isola_core::scheduler::Action::AlarmSettings(
@@ -43,12 +42,18 @@ impl Island {
             || old.time != next.time
             || old.weather != next.weather
             || old.calendar != next.calendar
+            || old.notification != next.notification
             || old.privacy != next.privacy;
-        if old.weather.location != next.weather.location || !next.weather.enabled {
+        if !self.weather.simulated
+            && (old.weather.location != next.weather.location || !next.weather.enabled)
+        {
             self.weather = Default::default();
             self.weather_tab = 0;
+            self.weather_info = None;
         }
-        self.weather.restrict(&next.weather);
+        if !self.weather.simulated {
+            self.weather.restrict(&next.weather);
+        }
         if old.weather != next.weather {
             self.weather_old = None;
             self.weather_point = None;
@@ -96,29 +101,11 @@ impl Island {
     /// 轻提示沿用日期预览，已有交互或隐私策略优先。
     pub fn celebrate(&mut self, year: i16, cx: &mut Context<Self>) {
         let day = jiff::ZonedDateTime::now().date();
-        if !self.prefs.calendar.birthday_reminder
-            || year != day.year()
-            || self.birthday().and_then(|b| b.age_on(day)).is_none()
-            || !self.allows(Surface::Banner)
-            || self.interaction.focus.is_some()
-            || self.preview
-            || self.preview_wait.is_some()
-            || (self.read_quiet)()
+        if self.prefs.calendar.birthday_reminder
+            && year == day.year()
+            && self.birthday().and_then(|b| b.age_on(day)).is_some()
         {
-            return;
+            self.banner(Calendar, self.prefs.calendar.motion, Priority::Gentle, cx);
         }
-        self.quick_page = Calendar;
-        self.calendar.greeting = Some(Instant::now());
-        self.preview = true;
-        self.preview_wait = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = view.update(cx, |this, cx| {
-                if !this.over_quick && !this.hover_target.contains(Calendar) {
-                    this.hide_preview();
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
     }
 }

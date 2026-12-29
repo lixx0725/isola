@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Forecast {
+    /// 仅内存中使用，不能由缓存伪装成模拟会话。
+    #[serde(skip)]
+    pub simulated: bool,
+    /// 有明确标准的空气质量读数。
+    pub air: Option<String>,
     /// 过去一小时累计降水量（毫米）。
     pub amount: Option<f64>,
     /// 当前降水强度（毫米每小时）。
@@ -21,7 +26,7 @@ pub struct Forecast {
     /// 未来两小时，每五分钟一项。
     pub samples: Vec<Sample>,
     /// 各分组开始显示缓存标记的时刻。
-    pub expiry: [i64; 5],
+    pub expiry: [i64; 6],
     /// 对应的地区配置，用于拒绝旧请求。
     pub location: String,
     /// 展示用地名。
@@ -44,13 +49,16 @@ pub struct Forecast {
     pub alerts: Vec<Warning>,
 
     /// 各数据集的来源声明。
-    pub credits: [Vec<String>; 5],
+    pub credits: [Vec<String>; 6],
     /// 最近一次更新未完全成功。
     pub stale: bool,
 }
 /// 官方预警。变更链复用首次事件的身份。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Warning {
+    /// 发布时刻，原始数据未给出时不显示。
+    #[serde(default)]
+    pub issued: Option<i64>,
     /// 供应商本次发布编号。
     pub id: String,
     /// 原始预警编号。
@@ -77,6 +85,9 @@ impl Forecast {
     }
     /// 删除所有已关闭来源的数据，防止配置切换后旧响应重新出现。
     pub fn restrict(&mut self, p: &crate::config::weather::WeatherSettings) {
+        if !p.air_quality.enabled {
+            self.air = None;
+        }
         if !p.hourly.enabled {
             self.hours.clear()
         }

@@ -38,13 +38,13 @@ Windows 桌面顶部的时钟、日历、闹钟、倒计时、秒表与可选天
 
 默认关闭。使用自己的和风天气账号，手动选择一个地区。没有设备定位、后台位置追踪或本地城市表。
 
-1. 在和风控制台找到专属 API Host。将示例中的主机名改为实际值，省略协议和路径。建议使用 JWT。准备好已在和风登记公钥所对应的 Ed25519 PKCS#8 私钥文件和凭据 ID、开发者 ID、项目 ID。命令只导入凭据，设置地点时才会联网验证。
+1. 在和风控制台找到专属 API Host。将示例中的主机名改为实际值，保留控制台给出的区域段（如 `.re`），省略协议、端口和路径。建议使用 JWT。准备好已在和风登记公钥所对应的 Ed25519 PKCS#8 私钥文件和凭据 ID、开发者 ID、项目 ID。命令只导入凭据，设置地点时才会联网验证。
 
 ```powershell
-.\isola.exe weather auth example.qweatherapi.com --jwt .\private.pem --kid KEY_ID --issuer DEVELOPER_ID --project PROJECT_ID
+.\isola.exe weather auth example.re.qweatherapi.com --jwt .\private.pem --kid KEY_ID --issuer DEVELOPER_ID --project PROJECT_ID
 ```
 
-已有 API Key 凭据可继续使用。重新导入时使用 `isola weather auth example.qweatherapi.com --api-key`，按提示隐藏输入。切换为 JWT 时重新执行上面的导入命令即可。
+已有 API Key 凭据可继续使用。重新导入时使用 `isola weather auth example.re.qweatherapi.com --api-key`，按提示隐藏输入。切换为 JWT 时重新执行上面的导入命令即可。
 
 2. 设置地点并启用，已运行的主岛会刷新。
 
@@ -54,9 +54,9 @@ Windows 桌面顶部的时钟、日历、闹钟、倒计时、秒表与可选天
 .\isola.exe cfg weather.location
 ```
 
-设置地点会访问和风 GeoAPI，查询失败不改变原配置。遇到同名地区可写「杭州/西湖」或使用候选编号。直接编辑 TOML 的地点在启用后由后台解析。切换地点会将新地区名发送给和风，后续天气请求使用该地区的坐标。
+设置地点会访问和风 GeoAPI，查询失败不改变原配置。优先匹配城市本身。仍有多个候选时，在交互终端用上下键或数字选择，Enter 确认，Esc 取消。管道环境会列出编号。也可写「杭州/西湖」或使用候选编号。直接编辑 TOML 的地点在启用后由后台解析。切换地点会将新地区名发送给和风，后续天气请求使用该地区的坐标。
 
-悬停显示最重要的一条摘要。单击打开实况、预报和详情。预警生效时，点顶部的彩色三角查看发布方和原文。降水趋势替换逐小时简报，悬停柱子可看对应时段的预计雨量。近一小时累计量和当前强度放在详情里。
+悬停显示两行摘要。单击打开实况和预报，单击预警摘要可直接查看原文。预警生效时，点顶部的彩色三角查看发布方和原文。降水趋势替换逐小时简报，悬停柱子可看对应时段的预计雨量。实况汇总体感、湿度、风向、风级和有效降水量。点击「和风天气」查看来源与许可。用 `isola cfg weather.air_quality.enabled true` 启用空气质量，默认关闭。
 
 点击右上角刷新，或执行 `isola weather refresh`。刷新请求排队处理，同一接口 30 秒内合并。失联时保留最近数据，预警以发布机构最新公告为准。默认每台设备每天最多请求 1,000 次，每月最多 30,000 次，具体费用和额度以账号为准。
 
@@ -144,11 +144,11 @@ Windows 桌面顶部的时钟、日历、闹钟、倒计时、秒表与可选天
 
 默认提前 5 分钟显示铃铛和最近时间，最后一分钟增加暖色高亮。悬停可查看最近三项和剩余时间。点「跳过」只略过这一次，单次闹钟随之关闭，重复闹钟保留后续日期。聚焦时隐藏提前预览。
 
-到点时整座岛显示时间、标签和操作。暖色流光绕行三圈后转为呼吸效果。多个闹钟同时到期时，右侧数字显示其余待处理数量。
+到点时整座岛显示时间、标签和操作。默认接管 12 秒，随后恢复原页面和有效聚焦。普通状态下再保留 60 秒铃铛，悬停或点击可稍后或停止。超时自动结束本次提醒，当前会话当天的列表显示「未处理」，下次到点清除。开启 `time.alarm.require_ack` 后保持接管直到手动处理。多个闹钟同时到期时，右侧数字显示其余待处理数量。
 
 - **稍后** 默认 10 分钟后再提醒，列表中会显示延后时间。临近时可在预览里单独跳过。重新保存该闹钟或删除记录会取消它的延后提醒。
 - **停止** 只结束当前这一次。队列清空后恢复仍有效的聚焦和详情，编辑草稿保留。
-- 隐藏主岛时后台继续处理，重新显示后可以处理待确认的提醒。完全退出时不会触发提醒。重启或休眠恢复后只补发最近 5 分钟内错过的计划。已经生成但尚未确认的提醒会保留。
+- 隐藏主岛时后台继续处理，重新显示后可以处理待确认的提醒。完全退出时不会触发提醒。重启或休眠恢复后只补发最近 5 分钟内错过的计划。尚未超时或确认的提醒保存在数据库中，重启后重新计时。
 
 ## 隐私与轻扰
 
@@ -195,3 +195,23 @@ cargo +stable-x86_64-pc-windows-msvc run --locked --release -p isola
 - 如果显示「设置未保存」，请先退出，检查目录权限并备份原配置。将配置改名后重启即可使用默认设置。
 - 英文运行日志在 `%USERPROFILE%\.lixx\isola\logs\`，按日轮换，最多保留七个文件。
 - 目前使用时钟面板、日历面板和托盘完成操作，尚无独立设置窗口。消息和音乐仍在规划中。
+
+## 静默动效和模拟
+
+先启动桌面，再在另一个终端运行命令。下例各自独立，查看动效时请收起详情并移开鼠标。PowerShell 中可把 isola 换为 .\target\release\isola.exe。
+
+```powershell
+isola cfg notification.motion true
+isola cfg time.alarm.motion ring
+isola cfg weather.alert.motion shake
+isola mock motion ring
+isola mock weather rain --ttl 30s
+isola mock weather alert
+isola mock weather --json '{"scene":"alert","rank":4,"title":"暴雨红色预警"}'
+isola mock weather --file .\weather.json --ttl 2m
+isola mock weather --clear
+```
+
+天气场景可选 cloudy、soon、rain、snow、alert。JSON 支持 scene、city、temperature、title、detail、rank（1 至 4）。终端吞掉 JSON 引号时可改用 UTF-8 文件。模拟期间主岛显示「试」，不会使用真实天气缓存保存样例，无须密钥。默认 10 分钟，可设 1 秒至 60 分钟。模拟期间暂停新的自动请求，**看不到新的真实预警**。清除或到期后恢复真实数据与正常查询。模拟不会创建闹钟。
+
+动效可选 off、wiggle、ring、shake、pop、pulse。试播命令支持除 off 外的五种效果，服从免打扰、隐私、聚焦和动画偏好。设置例子见[配置指南](docs/CONFIGURATION.md)。

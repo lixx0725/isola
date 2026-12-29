@@ -38,9 +38,19 @@ impl Island {
         }
     }
     /// 一个连续移动的指示器，位于相邻标签之间时略微拉长。
-    fn footer(&self, now: Instant, cx: &mut Context<Self>) -> Div {
-        let tab_width = STRIP / self.visible_tabs().count().max(1) as f32;
-        let x = self.tabs.indicator.sample(now);
+    pub(crate) fn footer(&self, now: Instant, cx: &mut Context<Self>) -> Div {
+        let weather = self.interaction.page == Weather;
+        let count = if weather {
+            2
+        } else {
+            self.visible_tabs().count()
+        };
+        let tab_width = STRIP / count.max(1) as f32;
+        let x = if weather {
+            self.weather_tabs.indicator.sample(now)
+        } else {
+            self.tabs.indicator.sample(now)
+        };
         let line = 20. + 8. * (x * std::f32::consts::PI).sin().abs();
         div()
             .absolute()
@@ -59,13 +69,27 @@ impl Island {
                     .h(px(1.))
                     .bg(rgb(0x242426)),
             )
-            .children(self.visible_tabs().map(|target| {
-                let w = target.widget();
-                let (target, title) = (w.page, w.title);
-                let t = self.tabs.tint[target.index()].sample(now);
+            .children((0..count).map(|index| {
+                let (target, title, key, t) = if weather {
+                    (
+                        Weather,
+                        ["实况", "预报"][index],
+                        ["current", "outlook"][index],
+                        self.weather_tabs.tint[index].sample(now),
+                    )
+                } else {
+                    let target = self.visible_tabs().nth(index).expect("visible tab");
+                    let w = target.widget();
+                    (
+                        target,
+                        w.title,
+                        w.key,
+                        self.tabs.tint[target.index()].sample(now),
+                    )
+                };
                 let shade = (151. + 95. * t) as u32;
                 div()
-                    .id(w.key)
+                    .id(key)
                     .flex()
                     .justify_center()
                     .items_center()
@@ -79,7 +103,13 @@ impl Island {
                     .active(|s| s.opacity(0.7))
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.interaction.page != target {
+                        if weather {
+                            this.weather_info = None;
+                            this.weather_tab = index;
+                            this.weather_point = None;
+                            this.weather_day = None;
+                            cx.notify();
+                        } else if this.interaction.page != target {
                             this.interaction.page = target;
                             this.draft.selected = None;
                             cx.notify();

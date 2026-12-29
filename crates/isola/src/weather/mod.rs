@@ -2,6 +2,7 @@
 #[cfg(windows)]
 mod client;
 mod data;
+mod host;
 #[cfg(windows)]
 mod worker;
 #[cfg(windows)]
@@ -10,6 +11,7 @@ pub use client::{Operation, prepare, run};
 pub use worker::{Request, start};
 
 mod budget;
+pub mod mock;
 use budget::reserve;
 use data::Feed;
 use isola_core::config::weather::WeatherSettings;
@@ -18,7 +20,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::fs;
 /// 顺序与缓存的时间戳、署名一一对应，零间隔表示关闭。
-fn schedule(p: &WeatherSettings, locked: bool) -> [(Feed, u32); 5] {
+fn schedule(p: &WeatherSettings, locked: bool) -> [(Feed, u32); 6] {
     [
         (
             Feed::Current,
@@ -60,6 +62,14 @@ fn schedule(p: &WeatherSettings, locked: bool) -> [(Feed, u32); 5] {
                 0
             },
         ),
+        (
+            Feed::Air,
+            if p.air_quality.enabled && !locked {
+                60
+            } else {
+                0
+            },
+        ),
     ]
 }
 /// 只保存当前地点。序列化提醒记录，避免重启重复弹出。
@@ -68,9 +78,9 @@ struct Cache {
     /// 最近有效数据。
     forecast: Forecast,
     /// 各接口上次成功时间。
-    updated: [i64; 5],
+    updated: [i64; 6],
     /// 各接口最近一次失败时间。
-    failed: [i64; 5],
+    failed: [i64; 6],
     /// 仍在生效的各条预警链和已提示的最高等级。
     warned: std::collections::BTreeMap<String, u8>,
     /// 降水提示冷却起点。
@@ -229,8 +239,8 @@ mod tests {
     #[test]
     fn lock_screen_and_limits() {
         let mut p = WeatherSettings::default();
-        assert_eq!(schedule(&p, false).map(|r| r.1), [15, 30, 180, 5, 5]);
-        assert_eq!(schedule(&p, true).map(|r| r.1), [60, 0, 0, 15, 0]);
+        assert_eq!(schedule(&p, false).map(|r| r.1), [15, 30, 180, 5, 5, 0]);
+        assert_eq!(schedule(&p, true).map(|r| r.1), [60, 0, 0, 15, 0, 0]);
         p.hourly.enabled = false;
         assert_eq!(schedule(&p, false)[1].1, 0);
         let dir = tempfile::tempdir().unwrap();

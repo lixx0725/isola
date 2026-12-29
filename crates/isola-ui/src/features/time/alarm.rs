@@ -187,6 +187,13 @@ impl Island {
             .iter()
             .find(|a| a.alarm == id)
             .map_or_else(|| rule.repeat(), |alert| format!("稍后 {}", alert.time));
+        if self
+            .alert
+            .missed
+            .contains(&(id, jiff::ZonedDateTime::now().date()))
+        {
+            subtitle.insert_str(0, "未处理 · ");
+        }
         let label = self.privacy().label(&rule.label);
         if !label.is_empty() {
             subtitle.push_str(" · ");
@@ -263,6 +270,8 @@ impl Island {
             .pt(px(4.));
         if state.failed {
             return base
+                .relative()
+                .left(px(self.feedback(Alarm, Instant::now()).0))
                 .justify_center()
                 .child(button("reload", "重新载入", false).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -313,6 +322,9 @@ impl Island {
     }
     /// 聚合项悬停仅显示近期闹钟，不暴露隐藏标签。
     pub(crate) fn upcoming(&self, cx: &mut Context<Self>) -> Div {
+        if self.alert.compact {
+            return self.marker_controls(cx);
+        }
         div()
             .flex()
             .flex_col()

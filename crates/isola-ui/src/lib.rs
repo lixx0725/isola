@@ -10,7 +10,7 @@ use theme::{layout, surface};
 
 mod motion;
 
-use isola_core::reminder::Surface;
+use isola_core::reminder::{Priority, Surface};
 
 use Page::{Alarm, Calendar, Clock, Timer as Countdown, Watch, Weather};
 use gpui::{ClickEvent, MouseButton, MouseDownEvent, rgba};
@@ -70,8 +70,12 @@ pub struct Services {
 
 /// 时钟交互独立于动画。失焦、托盘隐藏和手动收起均可取消进行中的按压。
 pub struct Island {
-    /// 最近一次闹钟强调动画的起点。
-    swing: Option<Instant>,
+    /// 全岛共享的强调通道。
+    emphasis: Option<island::effects::Emphasis>,
+    /// 天气标签与时钟共享过渡模型。
+    weather_tabs: motion::Tabs<2>,
+    /// 刷新反馈起点。
+    spinning: Option<Instant>,
     /// 最近一次预告目标和剩余秒数。
     bell_state: Option<(String, i64)>,
     /// 候选框在当前窗口内的插入点。
@@ -86,10 +90,14 @@ pub struct Island {
     weather: isola_core::weather::Forecast,
     /// 天气页签。
     weather_tab: usize,
+    /// 次级视图只覆盖天气内容区。
+    weather_info: Option<features::weather::Info>,
     /// 后台刷新入口。
     refresh_weather: Box<dyn Fn(bool)>,
     /// 降水趋势图当前选中的时间片。
     weather_point: Option<usize>,
+    /// 悬停的预报行，临时展示具体月日。
+    weather_day: Option<usize>,
     /// 过渡保留旧快照，避免数据跳变。
     weather_old: Option<isola_core::weather::Forecast>,
     /// 预报图标与降水柱过渡。
@@ -255,7 +263,9 @@ impl Island {
             font: local_font(cx, &prefs.appearance.font_family),
             weather: Default::default(),
             weather_tab: 0,
+            weather_info: None,
             weather_point: None,
+            weather_day: None,
             weather_old: None,
             weather_motion: Motion::new(1., FEEDBACK),
             refresh_weather: services.refresh_weather,
@@ -286,7 +296,9 @@ impl Island {
             hover_target: Default::default(),
             wake: None,
             actions: services.client.actions.clone(),
-            swing: None,
+            emphasis: None,
+            weather_tabs: motion::Tabs::new(0),
+            spinning: None,
             bell_state: None,
             alarms: alarm::Alarms::new(services.client.actions),
             completed: None,

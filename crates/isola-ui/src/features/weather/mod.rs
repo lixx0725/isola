@@ -37,15 +37,33 @@ impl Island {
     /// 没有地点时不占据常驻槽位。
     pub(crate) fn weather_visible(&self) -> bool {
         let p = &self.prefs.weather;
-        p.enabled && p.visible && !p.location.is_empty()
+        self.weather.simulated || (p.enabled && p.visible && !p.location.is_empty())
     }
     /// 丢弃旧地点的迟到响应。提示让位于用户操作、临时隐私和闹钟。
     pub fn apply_weather(&mut self, mut f: Forecast, notify: bool, cx: &mut Context<Self>) {
         let p = &self.prefs.weather;
-        if !p.enabled || p.location != f.location {
+        if self.weather.simulated && !f.simulated && (!p.enabled || p.location != f.location) {
+            self.weather = Default::default();
+            self.clear_hover(Weather);
+            if self.quick_page == Weather {
+                self.hide_preview();
+            }
+            if self.interaction.page == Weather {
+                self.close(cx);
+            }
+            cx.notify();
             return;
         }
-        f.restrict(p);
+        if !f.simulated && (!p.enabled || p.location != f.location) {
+            return;
+        }
+        if self.weather.simulated != f.simulated && self.quick_page == Weather {
+            self.hide_preview();
+        }
+        let p = &self.prefs.weather;
+        if !f.simulated {
+            f.restrict(p);
+        }
         if self.weather.condition != f.condition
             || self.weather.night != f.night
             || self.weather.samples != f.samples
@@ -60,38 +78,34 @@ impl Island {
         }
         self.weather = f;
         if notify
-            && (if self.weather.primary(now()).is_some() {
-                p.alert.enabled && p.alert.notify
-            } else {
-                p.precipitation.enabled
-                    && p.precipitation.notify
-                    && self
-                        .weather
-                        .upcoming(now(), p.precipitation.advance_minutes)
-                        .is_some()
-            })
+            && self.prefs.notification.enabled
+            && (self.weather.simulated
+                || if self.weather.primary(now()).is_some() {
+                    p.alert.enabled && p.alert.notify
+                } else {
+                    p.precipitation.enabled
+                        && p.precipitation.notify
+                        && self
+                            .weather
+                            .upcoming(now(), p.precipitation.advance_minutes)
+                            .is_some()
+                })
             && self.weather_visible()
-            && self.allows(Surface::Banner)
-            && !self.preview
-            && self.preview_wait.is_none()
-            && self.interaction.focus.is_none()
-            && self.privacy() != Privacy::Strict
-            && !(self.read_quiet)()
         {
-            self.quick_page = Weather;
-            self.preview = true;
-            self.preview_wait = Some(cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
-                let _ = view.update(cx, |this, cx| {
-                    if this.quick_page == Weather
-                        && !this.over_quick
-                        && !this.hover_target.contains(Weather)
-                    {
-                        this.hide_preview();
-                        cx.notify();
-                    }
-                });
-            }));
+            let (kind, priority) = self.weather.primary(now()).map_or(
+                (p.precipitation.motion, Priority::Gentle),
+                |w| {
+                    (
+                        p.alert.motion,
+                        if w.rank >= 3 {
+                            Priority::Important
+                        } else {
+                            Priority::Normal
+                        },
+                    )
+                },
+            );
+            self.banner(Weather, kind, priority, cx);
         }
         cx.notify()
     }
@@ -103,6 +117,14 @@ impl Island {
             .items_center()
             .gap(px(5.))
             .text_size(theme::text(13.));
+        if f.simulated {
+            row = row.child(
+                div()
+                    .text_size(theme::text(10.))
+                    .text_color(rgb(0xffc47e))
+                    .child("试"),
+            )
+        }
         row = if let Some(w) = f.primary(now()) {
             row.child(triangle(w.color))
         } else {
@@ -124,262 +146,84 @@ impl Island {
                 .map_or_else(|| "–°".into(), |t| format!("{t}°")),
         )
     }
-    /// 主动提醒和悬停只显示一条最相关的信息。
+    /// 预警优先。位置只在允许显示地名时出现在预览中。
     pub(crate) fn weather_preview(&self) -> Div {
-        let f = &self.weather;
-        let mut line = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .max_w(px(198.))
-            .text_size(theme::text(12.));
-        if let Some(w) = f.primary(now()) {
-            line = line.child(triangle(w.color))
-        }
-        line.child(div().truncate().child(f.summary(now())))
-    }
-    /// 固定头尾，仅内容滚动，完整保留预警发布方和数据署名。
-    pub(crate) fn weather_face(&self, cx: &mut Context<Self>) -> Div {
         let f = &self.weather;
         let t = now();
         let private = self.privacy() == Privacy::Strict;
-        let city = if private || f.name.is_empty() {
-            "天气".to_owned()
-        } else {
-            f.name.clone()
-        };
-        let stamp = if f.observed > 0 {
-            chart::time(f.observed)
-        } else if f.stale {
-            "更新失败".into()
-        } else {
-            "刷新".into()
-        };
-        let warning = f.primary(t);
-        let tab = if self.weather_tab == 3 && warning.is_none() {
-            0
-        } else {
-            self.weather_tab
-        };
-        let dim = rgb(0xa4a4ac);
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(30.))
-            .flex_none()
-            .child(
+        let mut top = div().flex().gap(px(6.)).items_center().truncate();
+        if f.simulated {
+            top = top.child("模拟");
+        }
+        if !private {
+            top = top.child(div().truncate().child(f.name.clone()));
+        }
+        let extra = if let Some(w) = f.primary(t) {
+            top = top.child(triangle(w.color)).child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .min_w_0()
-                    .child(div().truncate().text_size(theme::text(14.)).child(city))
-                    .when_some(warning, |d, w| {
-                        d.child(
-                            div()
-                                .id("weather-warning")
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_size(theme::text(11.))
-                                .text_color(rgb(w.color))
-                                .child(triangle(w.color))
-                                .child("预警")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.weather_tab = 3;
-                                    cx.notify()
-                                })),
-                        )
-                    }),
+                    .truncate()
+                    .text_color(rgb(w.color))
+                    .child(w.title.clone()),
+            );
+            format!(
+                "{}{} 到期",
+                w.issued
+                    .map_or(String::new(), |s| format!("{} 发布　", chart::time(s))),
+                chart::time(w.expires)
             )
+        } else {
+            let text = if f.wet || f.upcoming(t, 60).is_some() || f.temperature.is_none() {
+                f.summary(t)
+            } else {
+                format!("{}　{}", f.condition, range(f))
+            };
+            top = top.child(div().truncate().child(text));
+            readings(f, true)
+        };
+        div()
+            .w(px(212.))
+            .line_height(px(20.))
+            .text_size(theme::text(12.))
+            .child(top)
             .child(
                 div()
-                    .id("weather-update")
-                    .cursor_pointer()
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded_full()
-                    .text_color(dim)
-                    .text_size(theme::text(11.))
-                    .hover(|s| s.bg(rgba(0xffffff12)))
-                    .child(format!(
-                        "{}{stamp}  ↻",
-                        if f.cached(t) && f.observed > 0 {
-                            "缓存 "
-                        } else {
-                            ""
-                        }
-                    ))
-                    .on_click(cx.listener(|this, _, _, _| (this.refresh_weather)(true))),
-            );
-        let mut body = div()
-            .id(("weather-content", tab))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .text_size(theme::text(12.))
-            .line_height(px(21.));
-        match tab {
-            0 => {
-                let mut meta = vec![];
-                if let Some(v) = f.feels {
-                    meta.push(format!("体感 {v}°"))
-                }
-                if let Some(day) = f.days.first() {
-                    meta.push(format!("{}° – {}°", day.low, day.high))
-                }
-                body = body
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .h(px(65.))
-                            .child(symbol(&f.condition, f.night, 40.))
-                            .child(
-                                div()
-                                    .text_size(theme::text(32.))
-                                    .line_height(px(44.))
-                                    .child(
-                                        f.temperature
-                                            .map_or_else(|| "–°".into(), |v| format!("{v}°")),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(div().truncate().child(if f.temperature.is_none() {
-                                        "天气暂不可用".into()
-                                    } else {
-                                        f.condition.clone()
-                                    }))
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(theme::text(11.))
-                                            .text_color(dim)
-                                            .child(meta.join("　")),
-                                    ),
-                            ),
-                    )
-                    .child(self.trend(t, cx));
-            }
-            1 => body = body.child(self.outlook()),
-            2 => {
-                let mut rows = Vec::new();
-                if let Some(v) = f.feels {
-                    rows.push(("体感温度", format!("{v}°")))
-                }
-                if let Some(v) = f.humidity {
-                    rows.push(("相对湿度", format!("{v}%")))
-                }
-                if !f.wind.is_empty() {
-                    rows.push(("风力", f.wind.clone()))
-                }
-                if let Some(n) = f.intensity.filter(|n| *n > 0.) {
-                    rows.push(("当前降水强度", format!("{n:.2} mm/h")))
-                }
-                if let Some(n) = f.amount.filter(|n| *n > 0.) {
-                    rows.push(("近一小时降水量", format!("{n:.2} mm")))
-                }
-                if rows.is_empty() {
-                    body = body.child("暂无实况数据")
-                }
-                body = body.children(rows.into_iter().map(|(label, value)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .h(px(27.))
-                        .child(div().text_color(dim).child(label))
-                        .child(value)
-                }));
-            }
-            _ => {
-                if private {
-                    body = body.child(f.primary(t).map_or("暂无预警", |_| "气象预警"))
-                } else if f.primary(t).is_none() {
-                    body = body.child("暂无预警")
-                } else {
-                    for w in f.alerts.iter().filter(|w| w.expires > t) {
-                        body = body
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(triangle(w.color))
-                                    .child(w.title.clone()),
-                            )
-                            .child(div().text_color(dim).pb(px(8.)).child(w.detail.clone()))
-                    }
-                }
-            }
-        }
-        let mut credits = vec!["和风天气"];
-        for s in f.credits.iter().flatten() {
-            if !credits.contains(&s.as_str()) {
-                credits.push(s)
-            }
-        }
-        body = body.child(
-            div()
-                .pt(px(7.))
-                .text_size(theme::text(10.))
-                .text_color(dim)
-                .child(credits.join(" · ")),
-        );
-        let tabs = div()
-            .flex()
-            .flex_none()
-            .h(px(32.))
-            .border_t_1()
-            .border_color(rgb(0x28282b))
-            .children(
-                ["实况", "预报", "详情"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, title)| {
-                        div()
-                            .id(("weather-tab", i))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_1()
-                            .cursor_pointer()
-                            .text_size(theme::text(12.))
-                            .text_color(if i == tab { rgb(0xffffff) } else { dim })
-                            .hover(|s| s.text_color(rgb(0xffffff)))
-                            .when(i == tab, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .w(px(20.))
-                                        .h(px(1.5))
-                                        .rounded_full()
-                                        .bg(rgb(0xffffff)),
-                                )
-                            })
-                            .child(title)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.weather_tab = i;
-                                this.weather_point = None;
-                                cx.notify()
-                            }))
-                    }),
-            );
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .px(px(19.))
-            .pt(px(10.))
-            .pb(px(6.))
-            .child(head)
-            .child(body)
-            .child(tabs)
+                    .text_size(theme::text(10.5))
+                    .text_color(rgb(DIM))
+                    .truncate()
+                    .child(extra),
+            )
     }
+}
+mod panel;
+/// 非常驻二级信息，关闭后回到原标签页。
+#[derive(Clone, Copy)]
+pub(crate) enum Info {
+    /// 仍然有效的所有预警原文。
+    Warnings,
+    /// 供应商署名和许可。
+    Sources,
+}
+fn range(f: &Forecast) -> String {
+    f.days
+        .first()
+        .map_or(String::new(), |d| format!("{}° – {}°", d.low, d.high))
+}
+/// 预览中空气质量替换湿度，详情中保留两者。
+fn readings(f: &Forecast, short: bool) -> String {
+    let mut row = vec![];
+    if let Some(n) = f.feels {
+        row.push(format!("体感 {n}°"))
+    }
+    if (!short || f.air.is_none())
+        && let Some(n) = f.humidity
+    {
+        row.push(format!("湿度 {n}%"))
+    }
+    if !f.wind.is_empty() {
+        row.push(f.wind.clone())
+    }
+    if let Some(a) = &f.air {
+        row.push(a.clone())
+    }
+    row.join("　")
 }

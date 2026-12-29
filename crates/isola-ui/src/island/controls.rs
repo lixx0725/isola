@@ -86,6 +86,13 @@ impl Island {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if page == Alarm && self.alert.compact {
+            self.close(cx);
+            self.quick_page = Alarm;
+            self.preview = true;
+            cx.notify();
+            return;
+        }
         self.calendar.cancel_edit();
         self.hide_preview();
         if (page == Countdown && self.timer.is_none()) || (page == Watch && !self.watch.active()) {
@@ -116,7 +123,9 @@ impl Island {
             self.interaction.click(page);
             if page == Weather && self.interaction.expanded {
                 self.weather_tab = 0;
+                self.weather_info = None;
                 self.weather_point = None;
+                self.weather_day = None;
                 (self.refresh_weather)(false);
             }
             if page == Calendar && self.interaction.expanded {

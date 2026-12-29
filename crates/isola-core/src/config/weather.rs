@@ -12,7 +12,7 @@ pub struct WeatherSettings {
     #[setting(group)]
     #[garde(dive)]
     pub indices: IndicesSettings,
-    /// 空气质量（预留）偏好。
+    /// 空气质量偏好。
     #[setting(group)]
     #[garde(dive)]
     pub air_quality: AirSettings,
@@ -97,6 +97,10 @@ impl Default for WeatherSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather.alert")]
 pub struct AlertSettings {
+    /// 预警提醒动画。
+    #[setting(id=AlertEffect,title="预警提醒动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub motion: crate::reminder::Effect,
     /// 主动提示预警。
     #[setting(id=WeatherAlertNotify,title="主动提示预警",editor=Editor::Switch,alias="")]
     #[garde(skip)]
@@ -113,6 +117,7 @@ pub struct AlertSettings {
 impl Default for AlertSettings {
     fn default() -> Self {
         Self {
+            motion: crate::reminder::Effect::Shake,
             notify: true,
             enabled: true,
             interval_minutes: 5,
@@ -126,6 +131,10 @@ impl Default for AlertSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather.precipitation")]
 pub struct RainSettings {
+    /// 降水提醒动画。
+    #[setting(id=RainEffect,title="降水提醒动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub motion: crate::reminder::Effect,
     /// 降水提前提醒分钟数。
     #[setting(id=WeatherRainAdvanceMinutes,title="降水提前提醒分钟数",editor=Editor::Number(1,60,"minutes"),alias="")]
     #[garde(range(min = 1, max = 60))]
@@ -146,6 +155,7 @@ pub struct RainSettings {
 impl Default for RainSettings {
     fn default() -> Self {
         Self {
+            motion: crate::reminder::Effect::Wiggle,
             advance_minutes: 30,
             notify: true,
             enabled: true,
@@ -188,7 +198,7 @@ impl Default for DailySettings {
         Self { enabled: true }
     }
 }
-/// 空气质量（预留）设置。
+/// 空气质量设置。
 #[derive(
     isola_macros::Settings,
     garde::Validate,
@@ -202,8 +212,8 @@ impl Default for DailySettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "weather.air_quality")]
 pub struct AirSettings {
-    /// 空气质量（预留）。
-    #[setting(id=WeatherAirEnabled,title="空气质量（预留）",editor=Editor::Switch,alias="")]
+    /// 空气质量。
+    #[setting(id=WeatherAirEnabled,title="空气质量",editor=Editor::Switch,alias="")]
     #[garde(skip)]
     pub enabled: bool,
 }

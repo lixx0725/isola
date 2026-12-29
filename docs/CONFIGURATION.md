@@ -72,6 +72,29 @@
 | weather.hourly.enabled / weather.daily.enabled | true / true | 独立控制小时与逐日数据 |
 | weather.alert.notify / weather.precipitation.notify | true / true | 仅关闭主动提示，保留查询与预览 |
 | weather.precipitation.advance_minutes | 30 | 提前 1 至 60 分钟提醒 |
-| weather.air_quality.enabled / weather.indices.enabled | false | 预留键，尚未接入，启用时校验拒绝 |
+| weather.air_quality.enabled | false | 空气质量，正常每小时查询，锁屏暂停 |
+| weather.indices.enabled | false | 天气指数预留，启用时校验拒绝 |
 
 凭据只通过 weather auth 和 weather forget 管理。重置 TOML 会停用天气，凭据和缓存独立保留。
+
+## 通知和动效
+
+以下键支持 TOML、cfg 及运行时重新加载。修改动画名称后从下一次触发开始使用。配置变化不会重置当前闹钟的起点。
+
+| 设置 | 默认值 | 行为 |
+|---|---|---|
+| notification.enabled | true | 主动横幅和强调动效总开关，闹钟仍保留静态操作 |
+| notification.quiet | false | 手动免打扰，叠加 Windows 轻扰策略 |
+| notification.motion | true | 控制强调效果，基础交互沿用 motion |
+| notification.duration_ms | 5000 | 横幅 1000–30000 毫秒，移入后由悬停接管 |
+| notification.cooldown_ms | 1200 | 同组件同等级强调冷却，0–10000 毫秒 |
+| animation.intensity | 100 | 位移及脉冲百分比，0–150 |
+| time.alarm.require_ack | false | 是否必须手动处理 |
+| time.alarm.takeover_seconds | 12 | 接管 3–120 秒 |
+| time.alarm.marker_seconds | 60 | 标记 0–600 秒，零表示直接退场 |
+| time.alarm.motion / time.alarm.preview_motion | ring / wiggle | 到点及预告 |
+| weather.alert.motion / weather.precipitation.motion | shake / wiggle | 预警和降水 |
+| calendar.motion / time.timer.motion | pulse / pop | 生日及倒计时完成 |
+| notification.failure_motion | shake | 闹钟操作失败 |
+
+动效名称支持 off、wiggle、ring、shake、pop 和 pulse。铃铛绕挂点摆动，其他组件使用局部位移。天气通知还受各自 notify 开关控制。

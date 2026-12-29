@@ -38,6 +38,8 @@ fn save(path: &Path, item: &impl Serialize) {
 }
 /// 串行任务的可变状态，只有后台线程持有。
 struct Worker {
+    /// 模拟截止秒。真实快照始终独立存放。
+    simulated_until: Option<i64>,
     /// 当前配置。
     prefs: WeatherSettings,
     /// 缓存根目录。
@@ -47,7 +49,7 @@ struct Worker {
     /// 地点查询失败后的重试时间。
     retry: i64,
     /// 每种数据最多接受一个待执行刷新请求。
-    forced: [bool; 5],
+    forced: [bool; 6],
     /// 上一次系统网络提示。
     offline: bool,
     /// 遇到服务限流时，全部来源共享的冷却期限。
@@ -78,7 +80,7 @@ impl Worker {
             }
         }
         self.prefs = p;
-        if self.active() {
+        if self.active() && self.simulated_until.is_none() {
             self.publish(false)
         }
     }
@@ -94,13 +96,26 @@ impl Worker {
     }
     /// CLI 操作留下标志。普通配置重载不会额外消耗接口额度。
     fn handle(&mut self, action: Request) {
+        if matches!(action, Request::Check)
+            && let Some(mock) =
+                super::mock::receive(&self.dir.join("../../runtime/mock/weather.json"))
+        {
+            if let Some((f, end)) = mock {
+                self.simulated_until = Some(end);
+                let notify = f.wet || !f.alerts.is_empty() || !f.samples.is_empty();
+                let _ = self.out.send_blocking((f, notify));
+                tracing::info!(target:"weather","Weather simulation started");
+            } else {
+                self.restore();
+            }
+        }
         match action {
             Request::Apply(p) if p != self.prefs => self.configure(p),
             Request::Check if fs::remove_file(self.dir.join("refresh")).is_ok() => {
                 self.place = None;
                 self.handle(Request::Refresh);
             }
-            Request::Refresh => {
+            Request::Refresh if self.simulated_until.is_none() => {
                 self.forced.fill(true);
                 self.retry = 0;
             }
@@ -125,8 +140,22 @@ impl Worker {
         }
         self.publish(false);
     }
+    /// 主动清除和过期共用恢复逻辑，不重放旧提醒。
+    fn restore(&mut self) {
+        if self.simulated_until.take().is_some() {
+            self.publish(false);
+            tracing::info!(target:"weather","Weather simulation ended");
+        }
+    }
     /// 每次最多发起一个网络请求，随后优先处理新配置。
     fn poll(&mut self) -> Duration {
+        if let Some(end) = self.simulated_until {
+            let left = end - jiff::Timestamp::now().as_second();
+            if left > 0 {
+                return Duration::from_secs(left.min(5) as u64);
+            }
+            self.restore();
+        }
         if !self.active() {
             return Duration::from_secs(86400);
         }
@@ -158,7 +187,7 @@ impl Worker {
         };
         let plan = schedule(&self.prefs, locked);
         // 先检查预警、降水和实况，索引仍与原有磁盘格式一致。
-        for i in [3, 4, 0, 1, 2] {
+        for i in [3, 4, 0, 1, 2, 5] {
             let (feed, minutes) = plan[i];
             let force = std::mem::take(&mut self.forced[i]);
             // 过期时提前复核，锁屏时仍优先使用低频计划。
@@ -211,12 +240,15 @@ pub fn start(
     let (tx, rx) = mpsc::channel();
     let (out, updates) = async_channel::unbounded();
     std::thread::spawn(move || {
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::remove_file(dir.join("../../runtime/mock/weather.json"));
         let mut worker = Worker {
+            simulated_until: None,
             dir,
             out,
             place: None,
             retry: 0,
-            forced: [false; 5],
+            forced: [false; 6],
             offline: false,
             backoff: 0,
             prefs: Default::default(),

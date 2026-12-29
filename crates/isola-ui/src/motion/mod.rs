@@ -385,8 +385,20 @@ fn configurable_speed_and_tab_position() {
     assert_eq!(tabs.opacity[2].sample(start + SHAPE), 1.);
 }
 
-/// 围绕铃铛挂点衰减摆动，文字和命中区域不移动。
-pub fn swing(age: Duration) -> f32 {
-    let t = (age.as_secs_f32() / 0.62).min(1.);
-    (12_f32).to_radians() * (t * std::f32::consts::TAU * 2.5).sin() * (1. - t).powi(2)
+/// 固定周期数的衰减波，过期采样严格回到初始位置。
+pub fn wave(t: f32, cycles: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    (std::f32::consts::TAU * cycles * t).sin() * (1. - t)
+}
+#[test]
+fn attention_returns_to_rest() {
+    for n in [1., 2., 3.] {
+        assert_eq!(wave(0., n), 0.);
+        assert_eq!(wave(1.5, n), 0.);
+        assert!(wave(0.25 / n, n) > wave(0.75 / n, n));
+        for i in 0..100 {
+            let t = i as f32 / 100.;
+            assert!(wave(t, n).abs() <= 1. - t);
+        }
+    }
 }

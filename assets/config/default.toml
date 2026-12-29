@@ -37,6 +37,8 @@ hover_switch_ms = 100
 double_click_focus = true
 
 [animation]
+# 强调幅度百分比。
+intensity = 100
 # 动画速度倍率（0.5–2.0）。
 speed = 1.0
 
@@ -53,6 +55,8 @@ visible = true
 milliseconds = false
 
 [time.timer]
+# 倒计时完成动画。
+motion = "pop"
 # 启用倒计时。
 enabled = true
 # 允许悬停预览。
@@ -63,6 +67,16 @@ presets = [60, 300, 600, 1500]
 completion_hold_ms = 3000
 
 [time.alarm]
+# 闹钟预告动画。
+preview_motion = "wiggle"
+# 闹钟到点动画。
+motion = "ring"
+# 标记秒数。
+marker_seconds = 60
+# 接管秒数。
+takeover_seconds = 12
+# 闹钟必须手动确认。
+require_ack = false
 # 启用闹钟。
 enabled = true
 # 允许悬停预览。
@@ -79,6 +93,8 @@ enabled = true
 preview = true
 
 [calendar]
+# 生日提醒动画。
+motion = "pulse"
 # 启用日历。
 enabled = true
 # 显示日期。
@@ -117,6 +133,8 @@ hourly_minutes = 30
 daily_minutes = 180
 
 [weather.alert]
+# 预警提醒动画。
+motion = "shake"
 # 主动提示预警。
 notify = true
 # 气象预警。
@@ -125,6 +143,8 @@ enabled = true
 interval_minutes = 5
 
 [weather.precipitation]
+# 降水提醒动画。
+motion = "wiggle"
 # 降水提前提醒分钟数。
 advance_minutes = 30
 # 主动提示降水。
@@ -143,9 +163,23 @@ enabled = true
 enabled = true
 
 [weather.air_quality]
-# 空气质量（预留）。
+# 空气质量。
 enabled = false
 
 [weather.indices]
 # 天气指数（预留）。
 enabled = false
+
+[notification]
+# 操作失败动画。
+failure_motion = "shake"
+# 同级动效冷却毫秒。
+cooldown_ms = 1200
+# 横幅停留毫秒。
+duration_ms = 5000
+# 手动免打扰。
+quiet = false
+# 允许强调动效。
+motion = true
+# 允许主动通知。
+enabled = true

@@ -58,6 +58,8 @@ fn main() {
         std::process::exit(1);
     };
     let root = home.join(".lixx").join("isola");
+    let preview_path = root.join("runtime/mock/motion");
+    let _ = std::fs::remove_file(&preview_path);
     let _guard = logging::init(&root.join("logs"));
     tracing::info!(target: "app", version = env!("CARGO_PKG_VERSION"), "Application started");
     let config = root.join("config.toml");
@@ -222,6 +224,15 @@ fn main() {
             while let Ok(action) = desktop.actions.recv().await {
                 let next = match action {
                     DesktopAction::Reload => {
+                        if let Ok(name) = std::fs::read_to_string(&preview_path) {
+                            let _ = std::fs::remove_file(&preview_path);
+                            if let Ok(effect) =
+                                serde_json::from_value(serde_json::Value::String(name))
+                            {
+                                let _ = handle
+                                    .update(cx, |view, _, cx| view.preview_motion(effect, cx));
+                            }
+                        }
                         monitor.reload();
                         let _ = weather.send(weather::Request::Check);
                         continue;

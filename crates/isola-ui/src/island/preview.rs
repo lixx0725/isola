@@ -1,6 +1,50 @@
 //! 组件预览共用指针延时、命中范围与容器。
 use crate::*;
 impl Island {
+    /// 时钟没有悬停摘要，借用这个空槽展示短时样例，不创建闹钟或写入业务数据。
+    pub fn preview_motion(&mut self, kind: isola_core::reminder::Effect, cx: &mut Context<Self>) {
+        self.banner(Clock, kind, Priority::Normal, cx)
+    }
+    /// 主动横幅共用预览热区和定时任务。悬停接管计时，离开后按统一延时收起。
+    pub(crate) fn banner(
+        &mut self,
+        page: Page,
+        kind: isola_core::reminder::Effect,
+        priority: Priority,
+        cx: &mut Context<Self>,
+    ) {
+        let policy = &self.prefs.notification;
+        if !policy.enabled
+            || policy.quiet
+            || !self.allows(Surface::Banner)
+            || self.interaction.focus.is_some()
+            || self.over_quick
+            || self.preview
+            || self.preview_wait.is_some()
+            || self.privacy() == isola_core::policy::Privacy::Strict
+            || (self.read_quiet)()
+        {
+            return;
+        }
+        let hold = Duration::from_millis(policy.duration_ms.into());
+        self.emphasize(page, kind, priority);
+        self.quick_page = page;
+        if page == Calendar {
+            self.calendar.greeting = Some(Instant::now());
+        }
+        self.preview = true;
+        self.preview_wait = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(hold).await;
+            let _ = view.update(cx, |s, cx| {
+                s.preview_wait = None;
+                if s.quick_page == page && !s.over_quick && !s.hover_target.contains(page) {
+                    s.hide_preview();
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
     /// 组件释放时只清除自己的高亮，不影响其他组件。
     pub(crate) fn clear_hover(&mut self, page: Page) {
         self.hover_target.update(page, false);
@@ -35,10 +79,10 @@ impl Island {
             Calendar => self.prefs.calendar.preview,
             Countdown => self.prefs.time.timer.preview,
             Watch => self.prefs.time.watch.preview,
-            Alarm => self.prefs.time.alarm.preview,
+            Alarm => self.alert.compact || self.prefs.time.alarm.preview,
         };
         if self.prefs.interaction.hover_enabled && allow
-            || !inside && self.calendar.greeting.is_some()
+            || !inside && self.preview && page == self.quick_page
         {
             self.preview_hover(switching, cx);
         }
@@ -80,7 +124,7 @@ impl Island {
     /// 预览与系统裁剪共用同一个尺寸来源，最多容纳三个完整闹钟行。
     pub(crate) fn preview_size(&self) -> (f32, f32) {
         match self.quick_page.widget().preview {
-            Some(Preview::Weather) => (228., 38.),
+            Some(Preview::Weather) => (252., 60.),
             Some(Preview::Date) => (self.calendar.preview_width, 36.),
             Some(Preview::Alarms) => (286., 16. + 32. * self.alarms.count.clamp(1, 3) as f32),
             _ => (180., 44.),
@@ -100,6 +144,21 @@ impl Island {
             Some(Preview::Timer) => self.timer.map(|t| self.actions(t, true, cx)),
             Some(Preview::Alarms) => Some(self.upcoming(cx)),
             Some(Preview::Watch) => Some(self.watch_actions(cx)),
+            None if self.quick_page == Clock => {
+                let now = Instant::now();
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(theme::text(12.))
+                        .child(
+                            self.accent(Clock, now)
+                                .child(surface::bell(self.feedback(Clock, now).2)),
+                        )
+                        .child("动效预览"),
+                )
+            }
             None => None,
         };
         div()
@@ -119,6 +178,18 @@ impl Island {
                 this.over_quick = *v;
                 this.preview_hover(false, cx)
             }))
+            .when(self.quick_page == Weather && self.preview, |d| {
+                d.cursor_pointer().on_click(cx.listener(|s, e, w, cx| {
+                    let warning = s
+                        .weather
+                        .primary(jiff::Timestamp::now().as_second())
+                        .is_some();
+                    s.click(Weather, e, w, cx);
+                    if warning && s.interaction.expanded && s.interaction.page == Weather {
+                        s.weather_info = Some(features::weather::Info::Warnings);
+                    }
+                }))
+            })
             .children(content)
             .when(!self.preview, |d| {
                 d.child(div().absolute().top_0().left_0().size_full().occlude())

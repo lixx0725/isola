@@ -8,12 +8,12 @@ pub use windows::{animations_enabled, clip_window, outside_press, place_window, 
 mod console;
 
 #[cfg(windows)]
-pub use console::console_interrupts;
+pub use console::{console_interrupts, selection_key};
 
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
-pub use desktop::{Desktop, DesktopAction, Tray, notify_preferences, show_window};
+pub use desktop::{Desktop, DesktopAction, Tray, notify_preferences, notify_running, show_window};
 
 #[cfg(windows)]
 pub mod vault;

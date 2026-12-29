@@ -45,6 +45,10 @@ pub enum PlanSource {
 }
 /// 调度与持久化完成后产生的事实。
 pub enum Event {
+    /// 收起到标记，或重新切回必须确认。
+    Compact(Token, bool),
+    /// 超时事务已提交，记录本次未处理。
+    Missed(crate::alarm::AlarmId),
     /// 最新计划与下次发生时间。携带更新来源。
     Plan(Vec<Entry>, PlanSource),
     /// 事务提交后的完整待处理队列。

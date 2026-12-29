@@ -14,7 +14,7 @@ impl Render for Island {
             .is_none_or(|last| frame.duration_since(last) >= Duration::from_secs(1))
         {
             self.policy_at = Some(frame);
-            let quiet = (self.read_quiet)();
+            let quiet = self.prefs.notification.quiet || (self.read_quiet)();
             if quiet != self.quiet {
                 self.alarms.sampled = None;
             }
@@ -24,7 +24,11 @@ impl Render for Island {
                 self.hide_preview();
             }
         }
+        if !self.effects_allowed() {
+            self.emphasis = None;
+        }
         if self.reduced || self.quiet {
+            self.spinning = None;
             self.alert.blend.finish();
         }
         let takeover = self.allows(Surface::Takeover);
@@ -67,6 +71,14 @@ impl Render for Island {
         let open = self.interaction.expanded;
         let page = self.interaction.page;
 
+        if page == Weather {
+            let index = self.weather_tab.min(1);
+            if self.reduced || self.panel.sample(frame) == 0. {
+                self.weather_tabs = motion::Tabs::new(index)
+            } else {
+                self.weather_tabs.update(index, index, frame)
+            }
+        }
         let month = page == Calendar;
         let tab = if month || page == Weather {
             Clock

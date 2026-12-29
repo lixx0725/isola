@@ -78,9 +78,12 @@ fn named_event(name: &str) -> io::Result<(Arc<OwnedHandle>, bool)> {
 }
 /// 只通知已有实例。没有运行实例时配置留待下次启动加载。
 pub fn notify_preferences() {
-    if let Ok((event, true)) = named_event(&format!("{NAME}.Reload")) {
-        let _ = signal(&event);
-    }
+    let _ = notify_running();
+}
+/// 模拟命令必须命中已有的桌面实例。
+pub fn notify_running() -> bool {
+    named_event(&format!("{NAME}.Reload"))
+        .is_ok_and(|(event, existing)| existing && signal(&event).is_ok())
 }
 
 impl Desktop {

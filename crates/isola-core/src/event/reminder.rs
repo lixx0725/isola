@@ -182,3 +182,71 @@ fn privacy_is_applied_before_preview_and_deferred_items_are_sorted() {
     );
     assert!(upcoming(&rows, &deferred, 200, 300, Privacy::Full).is_empty());
 }
+
+/// 展示优先级仅决定动效抢占，不丢弃已经入库的业务事件。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// 预告和纪念日。
+    Gentle,
+    /// 普通提醒。
+    Normal,
+    /// 强预警或操作失败。
+    Important,
+    /// 到点闹钟。
+    Urgent,
+}
+/// 提醒的局部动效，不影响业务截止点。
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    /// 静态。
+    Off,
+    /// 轻摆。
+    Wiggle,
+    /// 三次摇铃。
+    Ring,
+    /// 水平轻震。
+    Shake,
+    /// 向上弹出。
+    Pop,
+    /// 亮度脉冲。
+    Pulse,
+}
+/// 同一条提醒按首次接收后的单调时间推进。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// 需要立即关注。
+    Takeover,
+    /// 保留短时操作入口。
+    Marker,
+    /// 超时归档。
+    Missed,
+}
+impl crate::preferences::AlarmSettings {
+    /// 返回当前阶段和距下次转换的总秒数，手动模式无自动截止点。
+    pub fn phase(self, elapsed: u64) -> (Phase, Option<u64>) {
+        let end = u64::from(self.takeover_seconds);
+        let release = end + u64::from(self.marker_seconds);
+        if self.require_ack {
+            (Phase::Takeover, None)
+        } else if elapsed < end {
+            (Phase::Takeover, Some(end))
+        } else if elapsed < release {
+            (Phase::Marker, Some(release))
+        } else {
+            (Phase::Missed, None)
+        }
+    }
+}
+#[test]
+fn alarm_phase_boundaries() {
+    use Phase::*;
+    let mut p = crate::preferences::AlarmSettings::default();
+    assert_eq!(p.phase(11), (Takeover, Some(12)));
+    assert_eq!(p.phase(12), (Marker, Some(72)));
+    assert_eq!(p.phase(72), (Missed, None));
+    p.marker_seconds = 0;
+    assert_eq!(p.phase(12), (Missed, None));
+    p.require_ack = true;
+    assert_eq!(p.phase(999), (Takeover, None));
+}

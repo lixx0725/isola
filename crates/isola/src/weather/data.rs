@@ -23,6 +23,14 @@ pub(super) struct Place {
 }
 /// 同名地区允许使用“省/市/区”限定，无法消歧时返回候选编号供用户选择。
 pub(super) fn resolve(query: &str, v: &Value) -> Result<Place, String> {
+    select(query, v, |_| Ok(None))
+}
+/// 只有 CLI 显式提供交互选择器。后台线程永不等待控制台。
+pub(super) fn select(
+    query: &str,
+    v: &Value,
+    choose: impl FnOnce(&[String]) -> Result<Option<usize>, String>,
+) -> Result<Place, String> {
     let mut list = vec![];
     for item in v["location"].as_array().ok_or("Location not found")? {
         let string = |key: &str| item[key].as_str().unwrap_or_default().to_string();
@@ -42,7 +50,12 @@ pub(super) fn resolve(query: &str, v: &Value) -> Result<Place, String> {
             lat,
             lon,
         };
-        if p.id.is_empty() || p.name.is_empty() {
+        if [&p.id, &p.name, &p.province, &p.city]
+            .iter()
+            .any(|s| s.chars().any(char::is_control))
+            || p.id.is_empty()
+            || p.name.is_empty()
+        {
             continue;
         }
         if p.id == query {
@@ -58,31 +71,49 @@ pub(super) fn resolve(query: &str, v: &Value) -> Result<Place, String> {
             list.push(p);
         }
     }
-    let key = query
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(['市', '县', '区']);
-    let exact = list
+    let name = query.rsplit('/').next().unwrap_or_default();
+    let key = name.trim_end_matches(['市', '县', '区']);
+    // 优先原名精确匹配，裸城市名再按所属地市消歧，保留同名区县的候选。
+    if list.iter().any(|p| p.name == name) {
+        list.retain(|p| p.name == name)
+    } else if list
         .iter()
-        .filter(|p| p.name.trim_end_matches(['市', '县', '区']) == key)
+        .any(|p| p.name.trim_end_matches(['市', '县', '区']) == key)
+    {
+        list.retain(|p| p.name.trim_end_matches(['市', '县', '区']) == key);
+    }
+    if !name.ends_with(['县', '区']) {
+        let mut cities = list.iter().filter(|p| {
+            p.city.trim_end_matches('市') == key && p.name.trim_end_matches('市') == key
+        });
+        if let Some(city) = cities.next()
+            && cities.next().is_none()
+        {
+            return Ok(city.clone());
+        }
+    }
+    if list.len() == 1 {
+        return Ok(list.remove(0));
+    }
+    if list.is_empty() {
+        return Err("Location not found".into());
+    }
+    let labels = list
+        .iter()
+        .map(|p| format!("{}  {} {} {}", p.id, p.province, p.city, p.name))
         .collect::<Vec<_>>();
-    if exact.len() == 1 {
-        return Ok(exact[0].clone());
+    if let Some(i) = choose(&labels)? {
+        return list
+            .get(i)
+            .cloned()
+            .ok_or_else(|| "Invalid selection".into());
     }
-    match list.len() {
-        0 => Err("Location not found".into()),
-        1 => Ok(list.remove(0)),
-        _ => Err(format!(
-            "Select a location using its ID\n{}",
-            list.iter()
-                .map(|p| format!("{}  {} {} {}", p.id, p.province, p.city, p.name))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )),
-    }
+    Err(format!(
+        "Select a location using its ID\n{}",
+        labels.join("\n")
+    ))
 }
-/// 五种数据分开计算有效期和失败重试。
+/// 各类数据分开计算有效期和失败重试。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Feed {
     /// 当前实况。
@@ -95,12 +126,15 @@ pub(super) enum Feed {
     Alerts,
     /// 分钟降雨雪。
     Rain,
+    /// 实时空气质量。
+    Air,
 }
 impl Feed {
     /// 经纬度路径和分钟预报参数的顺序不同。
     pub fn path(self, p: &Place) -> String {
         let pos = format!("{:.2}/{:.2}", p.lat, p.lon);
         let path = match self {
+            Self::Air => return format!("airquality/v1/current/{pos}?lang=zh"),
             Self::Current => format!("weather/v1/current/{pos}"),
             Self::Hourly => format!("weather/v1/hourly/{pos}"),
             Self::Daily => format!("weather/v1/daily/{pos}"),
@@ -168,6 +202,7 @@ fn warning(v: &Value, old: &[Warning], now: i64) -> Option<Warning> {
         .collect::<Vec<_>>()
         .join("\n");
     Some(Warning {
+        issued: stamp(&v["issuedTime"]),
         origin: previous.map_or_else(|| id.clone(), |w| w.origin.clone()),
         id,
         rank,
@@ -193,6 +228,21 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
         return None;
     }
     match feed {
+        Feed::Air => {
+            let indexes = v["indexes"].as_array()?;
+            let item = indexes
+                .iter()
+                .find(|a| a["code"].as_str().is_some_and(|s| s.starts_with("cn-")))
+                .or_else(|| indexes.first())?;
+            let n = item["aqi"].as_f64()?;
+            let label = item["category"].as_str().unwrap_or("");
+            let standard = if item["code"] == "us-epa" {
+                "美标"
+            } else {
+                ""
+            };
+            f.air = Some(format!("{standard}{label} {n:.0}"));
+        }
         Feed::Current => {
             let temperature = temp(&v["temperature"])?;
             let text = condition(v)?;
@@ -221,7 +271,34 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
                 .is_some_and(|h| !(6..18).contains(&h));
             f.wind = v["wind"]["scale"]
                 .as_u64()
-                .map(|n| format!("{n} 级"))
+                .map(|n| {
+                    if n == 0 {
+                        return "静风".into();
+                    }
+                    let w = &v["wind"];
+                    let dir = w["direction"]["name"]
+                        .as_str()
+                        .or_else(|| w["direction"].as_str())
+                        .or_else(|| w["direction"]["text"].as_str())
+                        .unwrap_or("");
+                    let degree = w["direction"]["degree"]
+                        .as_f64()
+                        .or_else(|| w["degree"].as_f64())
+                        .or_else(|| w["direction"].as_f64());
+                    let dir = degree.map_or(dir, |d| {
+                        [
+                            "北风",
+                            "东北风",
+                            "东风",
+                            "东南风",
+                            "南风",
+                            "西南风",
+                            "西风",
+                            "西北风",
+                        ][(d.rem_euclid(360.) / 45.).round() as usize % 8]
+                    });
+                    format!("{dir}{n}级")
+                })
                 .unwrap_or_default();
             f.temperature = Some(temperature);
             f.condition = text.into();
@@ -259,7 +336,7 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
                 .take(7)
                 .filter_map(|r| {
                     Some(Day {
-                        label: r["forecastStartTime"].as_str()?.get(5..10)?.into(),
+                        label: r["forecastStartTime"].as_str()?.get(..10)?.to_owned(),
                         text: condition(&r["daytime"])
                             .or_else(|| condition(&r["nighttime"]))?
                             .into(),
@@ -337,6 +414,31 @@ pub(super) fn apply(f: &mut Forecast, feed: Feed, index: usize, v: &Value, now: 
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn prefer_city_and_preserve_explicit_district() {
+        let raw = json!({"location":[
+            {"id":"1","name":"西安","adm2":"辽源","lat":"43","lon":"125"},
+            {"id":"2","name":"西安","adm2":"西安","lat":"34","lon":"109"},
+            {"id":"3","name":"西安区","adm2":"牡丹江","lat":"44","lon":"129"}]});
+        assert_eq!(resolve("西安", &raw).unwrap().id, "2");
+        assert_eq!(resolve("西安区", &raw).unwrap().id, "3");
+        assert_eq!(resolve("辽源/西安", &raw).unwrap().id, "1");
+        let same = json!({"location":[{"id":"1","name":"西湖","lat":"30","lon":"120"},{"id":"2","name":"西湖","lat":"28","lon":"115"}]});
+        assert_eq!(select("西湖", &same, |_| Ok(Some(1))).unwrap().id, "2");
+        assert!(select("西湖", &same, |_| Err("Cancelled".into())).is_err());
+    }
+    #[test]
+    fn air_and_wind() {
+        let mut f = Forecast::default();
+        let v = json!({"indexes":[{"code":"us-epa","aqi":80},{"code":"cn-mee","category":"优","aqi":32}]});
+        apply(&mut f, Feed::Air, 5, &v, 0).unwrap();
+        assert_eq!(f.air.as_deref(), Some("优 32"));
+        f.restrict(&Default::default());
+        assert!(f.air.is_none());
+        let now = json!({"validTime":"1970-01-01T00:00Z","temperature":{"value":3},"condition":{"text":"晴"},"wind":{"direction":{"degree":46},"scale":2}});
+        apply(&mut f, Feed::Current, 0, &now, 0).unwrap();
+        assert_eq!(f.wind, "东北风2级");
+    }
     #[test]
     fn locations_and_paths() {
         let raw = json!({"location":[{"id":"1","name":"西湖","adm2":"杭州","lon":"120.13","lat":"30.26"},{"id":"2","name":"西湖","adm2":"南昌","lon":"115","lat":"28"}]});

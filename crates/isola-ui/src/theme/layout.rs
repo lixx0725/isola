@@ -13,7 +13,7 @@ pub(crate) const GAP: f32 = 6.;
 /// 时钟面板高度。
 pub(crate) const PANEL: f32 = 202.;
 /// 天气页固定高度，切页时保持轮廓稳定。
-pub(crate) const WEATHER_HEIGHT: f32 = 240.;
+pub(crate) const WEATHER_HEIGHT: f32 = 232.;
 
 /// 月视图固定六周，不随月份改变高度。
 pub(crate) const MONTH: f32 = 318.;

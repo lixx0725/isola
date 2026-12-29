@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    /// 跨功能静默通知策略。
+    #[setting(group)]
+    #[garde(dive)]
+    pub notification: NotificationSettings,
     /// 天气与位置偏好。
     #[setting(group)]
     #[garde(dive)]
@@ -169,6 +173,10 @@ impl Default for InteractionSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "animation")]
 pub struct AnimationSettings {
+    /// 强调幅度百分比。
+    #[setting(id=MotionIntensity,title="强调幅度百分比",editor=Editor::Number(0,150,"percent"))]
+    #[garde(range(max = 150))]
+    pub intensity: u16,
     /// 动画速度倍率（0.5–2.0）。
     #[setting(id=AnimationSpeed,title="动画速度倍率",editor=Editor::Float(0.5,2.0),alias="anim.speed")]
     #[garde(range(min = 0.5, max = 2.0))]
@@ -176,7 +184,10 @@ pub struct AnimationSettings {
 }
 impl Default for AnimationSettings {
     fn default() -> Self {
-        Self { speed: 1.0 }
+        Self {
+            intensity: 100,
+            speed: 1.0,
+        }
     }
 }
 /// time 配置，缺省字段使用内置值。
@@ -277,6 +288,10 @@ impl Default for ClockSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "time.timer")]
 pub struct TimerSettings {
+    /// 倒计时完成动画。
+    #[setting(id=TimerEffect,title="倒计时完成动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub motion: crate::reminder::Effect,
     /// 启用倒计时。
     #[setting(id=TimerEnabled,title="启用倒计时",editor=Editor::Switch)]
     #[garde(skip)]
@@ -301,6 +316,7 @@ pub struct TimerSettings {
 impl Default for TimerSettings {
     fn default() -> Self {
         Self {
+            motion: crate::reminder::Effect::Pop,
             enabled: true,
             preview: true,
             presets: vec![60, 300, 600, 1500],
@@ -324,6 +340,26 @@ impl Default for TimerSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "time.alarm")]
 pub struct AlarmSettings {
+    /// 闹钟预告动画。
+    #[setting(id=AdvanceEffect,title="闹钟预告动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub preview_motion: crate::reminder::Effect,
+    /// 闹钟到点动画。
+    #[setting(id=AlarmEffect,title="闹钟到点动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub motion: crate::reminder::Effect,
+    /// 标记秒数。
+    #[setting(id=AlarmMarkerSeconds,title="标记秒数",editor=Editor::Number(0,600,"s"))]
+    #[garde(range(max = 600))]
+    pub marker_seconds: u16,
+    /// 接管秒数。
+    #[setting(id=AlarmTakeoverSeconds,title="接管秒数",editor=Editor::Number(3,120,"s"))]
+    #[garde(range(min = 3, max = 120))]
+    pub takeover_seconds: u16,
+    /// 闹钟必须手动确认。
+    #[setting(id=AlarmRequireAck,title="闹钟必须手动确认",editor=Editor::Switch)]
+    #[garde(skip)]
+    pub require_ack: bool,
     /// 启用闹钟。
     #[setting(id=AlarmEnabled,title="启用闹钟",editor=Editor::Switch)]
     #[garde(skip)]
@@ -344,6 +380,11 @@ pub struct AlarmSettings {
 impl Default for AlarmSettings {
     fn default() -> Self {
         Self {
+            preview_motion: crate::reminder::Effect::Wiggle,
+            motion: crate::reminder::Effect::Ring,
+            marker_seconds: 60,
+            takeover_seconds: 12,
+            require_ack: false,
             enabled: true,
             preview: true,
             advance_minutes: 5,
@@ -390,6 +431,10 @@ impl Default for WatchSettings {
 #[serde(default, deny_unknown_fields)]
 #[settings(path = "calendar")]
 pub struct CalendarSettings {
+    /// 生日提醒动画。
+    #[setting(id=CalendarEffect,title="生日提醒动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub motion: crate::reminder::Effect,
     /// 启用日历。
     #[setting(id=CalendarEnabled,title="启用日历",editor=Editor::Switch)]
     #[garde(skip)]
@@ -427,6 +472,7 @@ pub struct CalendarSettings {
 impl Default for CalendarSettings {
     fn default() -> Self {
         Self {
+            motion: crate::reminder::Effect::Pulse,
             enabled: true,
             visible: true,
             preview: true,
@@ -449,5 +495,50 @@ impl TimerSettings {
     /// 展示停留时长独立于动画倍速。
     pub fn hold(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.completion_hold_ms.into())
+    }
+}
+
+/// 通知策略，用户主动悬停不受此开关影响。
+#[derive(
+    isola_macros::Settings, garde::Validate, Clone, Debug, Deserialize, Serialize, PartialEq,
+)]
+#[serde(default, deny_unknown_fields)]
+#[settings(path = "notification")]
+pub struct NotificationSettings {
+    /// 操作失败动画。
+    #[setting(id=FailureEffect,title="操作失败动画",editor=Editor::Choice(&["off","wiggle","ring","shake","pop","pulse"]))]
+    #[garde(skip)]
+    pub failure_motion: crate::reminder::Effect,
+    /// 同级动效冷却毫秒。
+    #[setting(id=NoticeCooldownMs,title="同级动效冷却毫秒",editor=Editor::Number(0,10000,"ms"))]
+    #[garde(range(max = 10000))]
+    pub cooldown_ms: u16,
+    /// 横幅停留毫秒。
+    #[setting(id=NoticeDurationMs,title="横幅停留毫秒",editor=Editor::Number(1000,30000,"ms"))]
+    #[garde(range(min = 1000, max = 30000))]
+    pub duration_ms: u16,
+    /// 手动免打扰。
+    #[setting(id=NoticeQuiet,title="手动免打扰",editor=Editor::Switch)]
+    #[garde(skip)]
+    pub quiet: bool,
+    /// 允许强调动效。
+    #[setting(id=NoticeMotion,title="允许强调动效",editor=Editor::Switch)]
+    #[garde(skip)]
+    pub motion: bool,
+    /// 允许主动通知。
+    #[setting(id=NoticeEnabled,title="允许主动通知",editor=Editor::Switch)]
+    #[garde(skip)]
+    pub enabled: bool,
+}
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            failure_motion: crate::reminder::Effect::Shake,
+            cooldown_ms: 1200,
+            duration_ms: 5000,
+            quiet: false,
+            motion: true,
+            enabled: true,
+        }
     }
 }

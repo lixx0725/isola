@@ -1,7 +1,11 @@
 //! 命令行只处理参数和输出。写入同一配置文件，不创建窗口或抢占主实例。
+#[cfg(windows)]
+mod select;
 use crate::settings;
 use clap::{Args, Parser, Subcommand};
 use isola_core::config::{Code, Source, registry, resolve};
+#[cfg(windows)]
+pub(crate) use select::choose;
 use std::path::Path;
 
 /// Isola 桌面时钟与日历。
@@ -12,9 +16,29 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 }
+/// 按能力组织模拟命令。
+#[cfg(windows)]
+#[derive(Subcommand)]
+enum Simulation {
+    /// 在测试横幅预览动效，不产生真实事件。
+    Motion {
+        /// 选择与设置相同的动画名称。
+        #[arg(value_parser=["wiggle","ring","shake","pop","pulse"])]
+        effect: String,
+    },
+    /// 模拟天气，支持预设或 JSON。
+    Weather(crate::weather::mock::Mock),
+}
 /// 已开放的命令组，未实现功能不注册占位命令。
 #[derive(Subcommand)]
 enum Command {
+    /// 临时测试场景。
+    #[cfg(windows)]
+    Mock {
+        /// 选择模拟能力。
+        #[command(subcommand)]
+        action: Simulation,
+    },
     /// 读取、修改或还原偏好。
     #[command(
         visible_alias = "cfg",
@@ -151,8 +175,7 @@ fn execute(path: &Path, args: Config) -> Result<String, String> {
     if write {
         if matches!(
             field.id,
-            isola_core::config::SettingId::WeatherAirEnabled
-                | isola_core::config::SettingId::WeatherIndicesEnabled
+            isola_core::config::SettingId::WeatherIndicesEnabled
         ) && args.value.as_deref() == Some("true")
         {
             return Err(format!("{} is reserved and not available yet", field.key));
@@ -194,6 +217,20 @@ pub fn run() {
     let result = std::env::home_dir()
         .ok_or_else(|| "Home directory unavailable".to_owned())
         .and_then(|dir| match command {
+            Command::Mock {
+                action: Simulation::Weather(args),
+            } => args.send(&dir.join(".lixx/isola")),
+            Command::Mock {
+                action: Simulation::Motion { effect },
+            } => {
+                let path = dir.join(".lixx/isola/runtime/mock/motion");
+                settings::write(&path, &effect, false).map_err(|_| "Cannot request motion")?;
+                if !isola_platform::notify_running() {
+                    let _ = std::fs::remove_file(path);
+                    return Err("Start Isola first".into());
+                }
+                Ok("Motion preview requested".into())
+            }
             Command::Config(args) => execute(&dir.join(".lixx/isola/config.toml"), args),
             Command::Weather { action } => crate::weather::run(&dir.join(".lixx/isola"), action),
         });

@@ -56,26 +56,21 @@ struct Identity {
     jwt: Option<[String; 3]>,
 }
 impl Identity {
-    /// 仅允许单层和风专属域名，避免将密钥发送到任意站点。
-    fn valid(&self) -> bool {
-        self.host.strip_suffix(".qweatherapi.com").is_some_and(|s| {
-            (1..=63).contains(&s.len())
-                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                && !s.starts_with('-')
-                && !s.ends_with('-')
-        })
-    }
     /// 每次请求签发短期令牌，允许少量时钟偏移。
     fn header(&self) -> Result<(&'static str, String), String> {
-        if !self.valid() {
-            return Err("Expected a dedicated *.qweatherapi.com host".into());
-        }
+        super::host::validate(&self.host)?;
         let Some([kid, issuer, project]) = &self.jwt else {
             if self.secret.is_empty() || !self.secret.bytes().all(|b| b.is_ascii_graphic()) {
                 return Err("Invalid API key".into());
             }
             return Ok(("X-QW-Api-Key", self.secret.clone()));
         };
+        if [kid, issuer, project]
+            .iter()
+            .any(|id| id.is_empty() || id.chars().any(char::is_whitespace))
+        {
+            return Err("Invalid JWT identifiers. Check --kid, --issuer and --project".into());
+        }
         let key =
             SigningKey::from_pkcs8_pem(&self.secret).map_err(|_| "Invalid PKCS#8 Ed25519 key")?;
         let t = jiff::Timestamp::now().as_second() - 30;
@@ -161,6 +156,8 @@ impl Client {
         )
         .map_err(|_| "Local weather request budget unavailable or exhausted")?;
         let mut response = request.call().map_err(|e| match e {
+            ureq::Error::StatusCode(401) => "QWeather authentication failed (HTTP 401). Check the API Host, credentials and system clock".into(),
+            ureq::Error::StatusCode(403) => "QWeather access denied (HTTP 403). Check project permissions and account status".into(),
             ureq::Error::StatusCode(429) => Failure::Limited,
             ureq::Error::StatusCode(c) => {
                 Failure::Message(format!("Weather service returned HTTP {c}"))
@@ -197,7 +194,10 @@ pub fn prepare(path: &Path, q: &str) -> Result<(), String> {
     }
     let dir = path.parent().unwrap().join("data/weather");
     let prefs = settings::load(path).map_err(|_| "Invalid preferences")?;
-    let p = Client::new(&dir, &prefs.weather).lookup(q)?;
+    let raw = Client::new(&dir, &prefs.weather)
+        .get("geo/v2/city/lookup?lang=zh&number=20", q.rsplit('/').next())
+        .map_err(|e| e.to_string())?;
+    let p = data::select(q, &raw, crate::cli::choose)?;
     settings::write(
         &dir.join("location.json"),
         &serde_json::to_string(&p).unwrap(),
@@ -216,6 +216,8 @@ pub fn run(root: &Path, action: Operation) -> Result<String, String> {
             issuer,
             project,
         } => {
+            let host = host.to_ascii_lowercase();
+            super::host::validate(&host)?;
             let (secret, jwt) = match jwt {
                 Some(file) => (
                     fs::read_to_string(file).map_err(|_| "Cannot read private key")?,
@@ -231,11 +233,7 @@ pub fn run(root: &Path, action: Operation) -> Result<String, String> {
                     None,
                 ),
             };
-            let id = Identity {
-                host: host.to_ascii_lowercase(),
-                secret,
-                jwt,
-            };
+            let id = Identity { host, secret, jwt };
             id.header()?;
             vault::save(&serde_json::to_vec(&id).unwrap())
                 .map_err(|_| "Cannot store weather credential")?;
@@ -254,23 +252,15 @@ pub fn run(root: &Path, action: Operation) -> Result<String, String> {
     Ok("Updated".into())
 }
 
-/// 错误域名、用户信息及路径不能带入鉴权请求。
+/// 读取已保存凭据后仍须检查域名，不能只依靠首次导入的校验。
 #[test]
 fn host_boundary() {
     let mut id = Identity {
-        host: "example.qweatherapi.com".into(),
+        host: "example.re.qweatherapi.com".into(),
         secret: "example".into(),
         jwt: None,
     };
-    assert!(id.valid());
-    for host in [
-        "foo.example.com",
-        "a@b.qweatherapi.com",
-        "a.qweatherapi.com/path",
-        "a.b.qweatherapi.com",
-        "https://a.qweatherapi.com",
-    ] {
-        id.host = host.into();
-        assert!(id.header().is_err());
-    }
+    assert!(id.header().is_ok());
+    id.host = "example.re.qweatherapi.com/path".into();
+    assert!(id.header().is_err());
 }

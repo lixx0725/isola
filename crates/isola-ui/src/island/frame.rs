@@ -23,11 +23,10 @@ impl Island {
         .chain(&self.lights)
         .any(|m| m.running(frame))
             || self.tabs.running(frame)
-            || (!self.reduced
-                && !self.quiet
-                && self.swing.is_some_and(|t| {
-                    frame.saturating_duration_since(t) < Duration::from_millis(620)
-                }))
+            || self.weather_tabs.running(frame)
+            || self
+                .spinning
+                .is_some_and(|s| frame.saturating_duration_since(s) < Duration::from_millis(600))
             || (!self.reduced
                 && (self.calendar.glow(frame).is_some()
                     || self.calendar.turn.running(frame)
@@ -39,7 +38,8 @@ impl Island {
         }
         self.frames.observe(frame, moving);
         if self.alert.blend.running(frame)
-            || (self.alert.sweeping(frame) && !self.reduced && !self.quiet)
+            || self.emphasis.as_ref().is_some_and(|a| a.running(frame))
+            || (self.alert.sweeping(frame) && self.alarm_motion())
         {
             self.wake = None;
             window.request_animation_frame();
@@ -47,9 +47,7 @@ impl Island {
         }
         if self.alert.active() {
             if self.wake.is_none() {
-                let wait = cx.background_executor().timer(Duration::from_millis(
-                    if self.reduced || self.quiet { 1000 } else { 40 },
-                ));
+                let wait = cx.background_executor().timer(Duration::from_millis(1000));
                 self.wake = Some(cx.spawn(async move |view, cx| {
                     wait.await;
                     let _ = view.update(cx, |this, cx| {
@@ -120,12 +118,14 @@ impl Island {
             0
         };
         let empty = width <= 0. && mode == 0 && !self.widths.iter().any(|m| m.running(frame));
-        let width =
-            if self.alert.blend.running(frame) || self.widths.iter().any(|m| m.running(frame)) {
-                534.
-            } else {
-                width
-            } + 2. * PAD;
+        let width = if self.alert.blend.running(frame)
+            || self.emphasis.as_ref().is_some_and(|a| a.running(frame))
+            || self.widths.iter().any(|m| m.running(frame))
+        {
+            534.
+        } else {
+            width
+        } + 2. * PAD;
         let (qw, qh) = self.preview_size();
         let detail_height = if self.month.running(frame) || self.interaction.page == Calendar {
             MONTH

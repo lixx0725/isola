@@ -7,6 +7,38 @@ use std::sync::LazyLock;
 /// 程序内部的稳定标识，不按枚举顺序序列化。
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum SettingId {
+    /// 操作失败动画。
+    FailureEffect,
+    /// 闹钟预告动画。
+    AdvanceEffect,
+    /// 降水提醒动画。
+    RainEffect,
+    /// 预警提醒动画。
+    AlertEffect,
+    /// 生日提醒动画。
+    CalendarEffect,
+    /// 倒计时完成动画。
+    TimerEffect,
+    /// 闹钟到点动画。
+    AlarmEffect,
+    /// 标记秒数。
+    AlarmMarkerSeconds,
+    /// 接管秒数。
+    AlarmTakeoverSeconds,
+    /// 闹钟必须手动确认。
+    AlarmRequireAck,
+    /// 强调幅度百分比。
+    MotionIntensity,
+    /// 同级动效冷却毫秒。
+    NoticeCooldownMs,
+    /// 横幅停留毫秒。
+    NoticeDurationMs,
+    /// 手动免打扰。
+    NoticeQuiet,
+    /// 允许强调动效。
+    NoticeMotion,
+    /// 允许主动通知。
+    NoticeEnabled,
     /// 本机每日请求上限。
     WeatherDailyLimit,
     /// 主动提示预警。
@@ -19,7 +51,7 @@ pub enum SettingId {
     WeatherHourlyEnabled,
     /// 每日预报。
     WeatherDailyEnabled,
-    /// 空气质量（预留）。
+    /// 空气质量。
     WeatherAirEnabled,
     /// 天气指数（预留）。
     WeatherIndicesEnabled,
@@ -363,7 +395,7 @@ pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
         validate(id, v.is_finite());
     }
     // 尚未接入的来源不能误报为可用。
-    validate(WeatherAirEnabled, !p.weather.air_quality.enabled);
+
     validate(WeatherIndicesEnabled, !p.weather.indices.enabled);
     let location = &p.weather.location;
     validate(

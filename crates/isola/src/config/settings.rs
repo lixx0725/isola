@@ -412,3 +412,34 @@ fn weather_preferences_roundtrip() {
     commit(&path, key.id, Source::Cli, None).unwrap();
     assert!(load(&path).unwrap().weather.location.is_empty());
 }
+
+#[test]
+fn notification_config_roundtrip() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("config.toml");
+    initialize(&path, false).unwrap();
+    let set = |key: &str, value: &str| {
+        commit(
+            &path,
+            isola_core::config::resolve(key).unwrap().id,
+            Source::Cli,
+            Some(value),
+        )
+    };
+    for (key, value) in [
+        ("notification.motion", "false"),
+        ("animation.intensity", "75"),
+        ("time.alarm.require_ack", "true"),
+        ("weather.alert.motion", "pulse"),
+        ("weather.air_quality.enabled", "true"),
+    ] {
+        set(key, value).unwrap();
+    }
+    let p = load(&path).unwrap();
+    assert!(!p.notification.motion && p.time.alarm.require_ack && p.weather.air_quality.enabled);
+    assert_eq!(p.animation.intensity, 75);
+    assert_eq!(p.weather.alert.motion, isola_core::reminder::Effect::Pulse);
+    assert!(set("time.alarm.takeover_seconds", "0").is_err());
+    assert!(set("weather.alert.motion", "bogus").is_err());
+    assert_eq!(load(&path).unwrap(), p);
+}
