@@ -1,0 +1,41 @@
+//! 按名称注册模拟来源。离线样例不访问桌面，实时场景仅作用于当前进程会话。
+pub(crate) mod session;
+mod time;
+use session::Session;
+use std::path::Path;
+
+/// 每个提供者声明自己的语法，CLI 不解析业务参数。
+trait MockProvider {
+    /// 稳定的场景分组名。
+    fn name(&self) -> &'static str;
+    /// 可供 list 枚举的命令。
+    fn scenarios(&self) -> &'static [&'static str];
+    /// 参数已移除提供者名称。
+    fn execute(
+        &self,
+        session: &Session,
+        args: &[String],
+    ) -> Result<String, Box<dyn std::error::Error>>;
+}
+/// 唯一装配入口，新增来源不修改 CLI 的命令分发。
+const PROVIDERS: &[&dyn MockProvider] = &[&time::TimeProvider];
+
+/// 解析统一入口，将命令转给已注册提供者。
+pub(crate) fn dispatch(
+    path: &Path,
+    provider: &str,
+    args: &[String],
+) -> Result<String, Box<dyn std::error::Error>> {
+    if provider == "list" && args.is_empty() {
+        return Ok(PROVIDERS
+            .iter()
+            .flat_map(|p| p.scenarios().iter().map(|s| format!("{} {s}", p.name())))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let source = PROVIDERS
+        .iter()
+        .find(|p| p.name() == provider)
+        .ok_or("Unknown mock provider. Try mock list")?;
+    source.execute(&Session::new(path), args)
+}

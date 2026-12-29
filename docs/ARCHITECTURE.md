@@ -1,24 +1,35 @@
-# 工程导览
+# P1.1.5 工程导览
 
-P1.1 的业务仅为时间主体。没有全局插件注册器。配置注册表只描述设置，组件标识不再借用页签序号。
+时钟服务始终独立于时间组件。窗口只知道注册项支持 Compact，不知道读数如何构成。目录均相对 crates/。
 
-| 包 | 起点（相对 crates/） | 所有权与约束 |
-|---|---|---|
-| isola | isola/src/main.rs、cli.rs | CLI 解析、用户目录、进程退出码。无参数才装配桌面 |
-| isola | isola/src/desktop/mod.rs、config/monitor.rs | 主线程持有托盘和 GPUI 句柄，配置线程串行处理文件和托盘动作 |
-| isola-core | isola-core/src/time.rs、config/ | 外部注入 civil::Time。格式化、刷新策略和候选配置不访问文件系统或桌面 |
-| isola-macros | isola-macros/src/settings/ | darling 解析属性、model 校验、expand 生成静态描述和访问闭包 |
-| isola-ui | isola-ui/src/island.rs、surface.rs | 读数测量、每帧渲染、唯一唤醒任务、裁剪回调。无平台句柄所有权 |
-| isola-platform | isola-platform/src/desktop.rs、console.rs、windows.rs | 单实例命名事件、托盘回调、中断信号、原生窗口裁剪 |
+| 位置 | 责任 |
+|---|---|
+| isola/src/main.rs、cli/ | 主目录、日志、CLI 文本解析和进程入口 |
+| isola/src/app/desktop.rs | 单实例、GPUI、托盘和真实 AppServices 的所有者 |
+| isola/src/app/action.rs、runtime.rs | 修改意图、后台配置监听、快照事件 |
+| isola/src/config/、files.rs | 配置校验落盘、原子替换和旁路锁 |
+| isola/src/mock/ | 提供者注册、场景语法、临时会话文件 |
+| isola-core/src/services/ | AppServices、FrameSnapshot、Clock、SystemClock、MockClock |
+| isola-core/src/component/ | 身份、描述、生命周期、泛型注册表、刷新需求合并 |
+| isola-core/src/features/time.rs | Readout 负责格式化和时间组件刷新策略，不属于持久设置 |
+| isola-core/src/config/、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
+| isola-ui/src/components/ | 视图注册、Compact 与 RenderContext、time 的生命周期与绘制 |
+| isola-ui/src/island/、layout.rs、theme.rs | 可见行、外壳、命中区、统一唤醒与字体解析 |
+| isola-platform/src/ | 会话命名事件、控制台、托盘、Win32 区域与句柄 |
 
-## 生命周期
+## 组件路径
 
-主进程启动时取得 Windows 会话事件。第二实例只唤醒首实例。控制台中断和托盘回调只入队。应用退出时丢弃 Monitor，发送 Stop 并回收配置线程。Desktop 通过事件唤醒等待线程后 join。托盘析构解除菜单及图标回调。没有后台轮询时钟线程。
+1. desktop 装配真实时钟与窗口。Island::new 调用 register_components。ComponentRegistry 保存每个组件一次，拒绝重复或空身份。当前只注册 time。
+2. reconcile 对比已激活状态与 descriptor.enabled。首次启用调用 activate，持续启用调用 update，停用调用 deactivate。销毁时逆序释放剩余活动项。ComponentContext 仅借用已校验配置和共享服务。托盘显隐不改变启用状态。
+3. rebuild 按活动顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
+4. 每帧只采样一次。RenderContext 借用 FrameSnapshot 和 Theme。组件构建内部元素并返回 Refresh。外壳只组合容器，取最早唤醒，最多持有一个定时任务。隐藏、禁用、换源会撤销旧任务。只读 UI 时刻始终使用 Instant。
 
-时间读数属于 time，独立于将来的 time.clock 详情。每次 render 取一个本地时刻，读数和调度共用。托盘隐藏仅影响 presented，time.enabled 控制组件。关闭唯一组件时命中区为空，保留托盘与配置监听以便重新启用。精度、显隐或启停改变即释放旧计时任务。
+## 写入与事件路径
 
-## 配置链路
+CLI resolve → Action::Apply → config::commit。托盘 Precision → Signal::Toggle → Action::ToggleMilliseconds → 同一 commit。旁路锁内读最新快照，校验候选，toml_edit 修改目标字段，回读比较后原子替换。Windows 命名事件唤醒配置线程。手动保存由 notify 监听父目录，150ms 防抖。重复快照不下发，错误保留最后有效状态。Event::Preferences 到 UI 后统一刷新托盘和组件。Source::Settings 已有测试，但尚无设置窗口。
 
-CLI → resolve → Edit → commit。托盘 → Signal::Toggle → 锁内读取最新值 → 同一 commit。commit 在旁路锁内合并并校验，使用 toml_edit 更新目标键，写前回读比较，同目录临时文件同步后原子替换。CLI 命名事件唤醒运行实例，外部文件变化由 notify 监听目录，150ms 防抖。等价快照去重。错误不下发。UI 只接收有效 Preferences。
+独立的模拟通路为 CLI → MockProvider → Session → 命名 Reload → Event::Clock → set_services。快照保存完整起点与累计推进量，合并通知不会丢步。恢复复用原始真实时钟。elapsed 只在同一时间源内可比较。未来计时任务必须区分时间线，不能把模拟任务写回真实数据。
 
-Source::Settings 用于测试预留入口，目前无设置窗口。将来窗口要在锁内判断草稿基线冲突。新增业务先选清楚所有者，不能将调度、通知和悬停揉进同一个 Page。
+## 资源回收
+
+应用退出时 Monitor 发送 Stop 并回收后台线程。桌面单实例事件唤醒等待线程，托盘析构解除回调，操作系统释放会话文件锁。无后台秒轮询。业务时间使用本地 DateTime，不适合直接推导跨时区绝对截止时刻，接入闹钟时单独设计。

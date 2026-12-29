@@ -1,5 +1,5 @@
 //! 只处理命令格式与输出。字段赋值、权限和业务校验由核心负责。
-use crate::config;
+use crate::{app::action::Action, config, mock};
 use clap::{Parser, Subcommand};
 use isola_core::config::{Edit, Editor, Source, resolve};
 use std::path::Path;
@@ -32,23 +32,13 @@ pub enum Command {
     ConfigPath,
     /// 校验当前文件，不修改内容。
     Check,
-    /// 离线预览时间，不改变运行中的实例。
+    /// 列出场景、预览读数或控制运行中的业务时间。
     Mock {
-        /// 模拟场景。
-        #[command(subcommand)]
-        scene: Scene,
-    },
-}
-/// 不需要真实时间或原生窗口的场景。
-#[derive(Subcommand)]
-pub enum Scene {
-    /// 使用常驻时间的格式化逻辑输出指定时刻。
-    Time {
-        /// 本地时间，例如 23:59:59.999。
-        at: jiff::civil::Time,
-        /// 仅在当前样例中显示三位毫秒。
-        #[arg(long)]
-        milliseconds: bool,
+        /// 提供者名称，使用 list 枚举可用场景。
+        provider: String,
+        /// 由对应提供者解析其余参数。
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 }
 /// 使用 clap 标准帮助和版本输出。
@@ -67,13 +57,7 @@ impl Command {
                 config::load(path)?;
                 Ok("Configuration valid".into())
             }
-            Self::Mock {
-                scene: Scene::Time { at, milliseconds },
-            } => Ok(isola_core::config::Time {
-                enabled: true,
-                milliseconds,
-            }
-            .readout(at)),
+            Self::Mock { provider, args } => mock::dispatch(path, &provider, &args),
             Self::Config { key, value, unset } => {
                 let Some(key) = key else {
                     let p = config::load(path)?;
@@ -95,13 +79,15 @@ impl Command {
                         ),
                         (Some(text), Editor::Text) => Some(text.into()),
                     };
-                    let next = config::commit(path, Source::Cli, |_| {
+                    let next = Action::Apply(
+                        Source::Cli,
                         vec![Edit {
                             id: field.id,
                             value,
-                        }]
-                    })?;
-                    #[cfg(windows)]
+                        }],
+                    )
+                    .dispatch(path)?;
+                    #[cfg(all(windows, not(test)))]
                     isola_platform::notify_preferences();
                     next
                 } else {

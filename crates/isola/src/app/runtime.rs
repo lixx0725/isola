@@ -1,9 +1,6 @@
 //! 单线程串行化磁盘通知和托盘命令。文件监听回调不读盘。
-use crate::config;
-use isola_core::{
-    Preferences,
-    config::{Edit, SettingId, Source},
-};
+use crate::{app::action::Action, config, mock::session::Session};
+use isola_core::{Preferences, services::time::MockClock};
 use notify::{RecursiveMode, Watcher};
 use std::{
     io,
@@ -13,6 +10,13 @@ use std::{
     time::Duration,
 };
 
+/// 后台只发布已验证的快照，UI 不读取文件。
+pub(crate) enum Event {
+    /// 设置事务成功或用户保存了有效文件。
+    Preferences(Preferences),
+    /// 桌面模拟时钟更新，None 表示恢复真实时间。
+    Clock(Option<MockClock>),
+}
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
     /// 编辑器可能连续写入多次。
@@ -60,13 +64,20 @@ fn watch(path: &Path, tx: mpsc::Sender<Signal>) -> Option<notify::RecommendedWat
 pub(crate) fn start(
     path: PathBuf,
     mut last: Preferences,
-) -> io::Result<(Monitor, async_channel::Receiver<Preferences>)> {
+) -> io::Result<(Monitor, async_channel::Receiver<Event>)> {
+    let session = Session::new(&path);
+    let owner = session
+        .open()
+        .map_err(|_| tracing::warn!(target:"app","Live time simulation unavailable"))
+        .ok();
     let (commands, rx) = mpsc::channel();
     let tx = commands.clone();
     let (out, updates) = async_channel::unbounded();
     let worker = thread::Builder::new()
         .name("isola-config".into())
         .spawn(move || {
+            let active_session = owner;
+            let mut frozen = None;
             let watcher = watch(&path, tx);
             if watcher.is_none() {
                 tracing::warn!(target:"config","File watcher unavailable");
@@ -87,19 +98,28 @@ pub(crate) fn start(
                         continue;
                     }
                     Signal::Stop => break,
-                    Signal::Reload => config::initialize(&path),
-                    Signal::Toggle => config::commit(&path, Source::Quick, |p| {
-                        vec![Edit {
-                            id: SettingId::Milliseconds,
-                            value: Some((!p.time.milliseconds).into()),
-                        }]
-                    }),
+                    Signal::Reload => {
+                        if active_session.is_some() {
+                            match session.read() {
+                                Ok(clock) if clock != frozen => {
+                                    frozen = clock;
+                                    if out.send_blocking(Event::Clock(clock)).is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(_) => tracing::warn!(target:"app","Invalid mock snapshot"),
+                            }
+                        }
+                        config::initialize(&path)
+                    }
+                    Signal::Toggle => Action::ToggleMilliseconds.dispatch(&path),
                 };
                 dirty = false;
                 match result {
                     Ok(next) if next != last => {
                         last = next.clone();
-                        if out.send_blocking(next).is_err() {
+                        if out.send_blocking(Event::Preferences(next)).is_err() {
                             break;
                         }
                         tracing::info!(target:"config","Preferences updated");
@@ -121,46 +141,5 @@ pub(crate) fn start(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 有限等待，失败时不会拖住整个测试进程。
-    fn receive(rx: &async_channel::Receiver<Preferences>) -> Preferences {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Ok(p) = rx.try_recv() {
-                return p;
-            }
-            assert!(std::time::Instant::now() < deadline, "Update timed out");
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    #[test]
-    fn tray_and_file_share_one_stream() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        let p = config::initialize(&path).unwrap();
-        let (worker, updates) = start(path.clone(), p).unwrap();
-        worker.commands.send(Signal::Toggle).unwrap();
-        assert!(receive(&updates).time.milliseconds);
-        worker.commands.send(Signal::Reload).unwrap();
-        std::fs::write(&path, "[time]\nenabled=false\n").unwrap();
-        let next = receive(&updates);
-        assert!(!next.time.enabled && !next.time.milliseconds);
-        drop(worker);
-        assert!(updates.is_closed());
-    }
-
-    #[test]
-    fn external_edits_are_observed_after_watcher_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        let p = config::initialize(&path).unwrap();
-        let (worker, updates) = start(path.clone(), p).unwrap();
-        worker.commands.send(Signal::Toggle).unwrap();
-        assert!(receive(&updates).time.milliseconds);
-        std::fs::write(&path, "[time]\nenabled=false\n").unwrap();
-        assert!(!receive(&updates).time.enabled);
-    }
-}
+#[path = "runtime_tests.rs"]
+mod tests;

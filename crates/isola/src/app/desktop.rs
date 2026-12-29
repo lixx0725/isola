@@ -1,13 +1,14 @@
 //! 将托盘、单实例、控制台和配置线程接入 GPUI 主线程。
+use super::runtime::{self, Event, Signal};
 use crate::config;
-use crate::config::monitor;
 use gpui::{
     App, AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions, point, px, size,
 };
+use isola_core::services::AppServices;
 use isola_platform::{Desktop, DesktopAction};
 use isola_ui::{HEIGHT, Island, PAD, WIDTH};
-use monitor::Signal;
+
 use raw_window_handle::HasWindowHandle;
 use std::{io, path::PathBuf, rc::Rc};
 
@@ -23,7 +24,7 @@ pub fn run(
         tracing::warn!(target:"config",%error,"Using built-in defaults");
         Default::default()
     });
-    let (monitor, updates) = monitor::start(path, prefs.clone())?;
+    let (monitor, updates) = runtime::start(path, prefs.clone())?;
     let precise = prefs.time.milliseconds;
     tracing::info!(target:"app",version=env!("CARGO_PKG_VERSION"),"Application started");
     gpui_platform::application().run(move |cx: &mut App| {
@@ -65,10 +66,13 @@ pub fn run(
             ..Default::default()
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let real = AppServices::default();
+        let initial = real.clone();
         let result = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 Island::new(
                     prefs,
+                    initial,
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|h| {
                             isola_platform::clip_window(h, window.scale_factor(), boxes)
@@ -95,7 +99,20 @@ pub fn run(
             }
             let menu = tray.clone();
             cx.spawn(async move |cx| {
-                while let Ok(p) = updates.recv().await {
+                while let Ok(event) = updates.recv().await {
+                    let p = match event {
+                        Event::Preferences(p) => p,
+                        Event::Clock(clock) => {
+                            let services = clock.map_or_else(|| real.clone(), AppServices::new);
+                            if handle
+                                .update(cx, |view, _, cx| view.set_services(services, cx))
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
                     if let Some(icon) = &menu {
                         icon.reflect_precision(p.time.milliseconds);
                     }

@@ -1,12 +1,13 @@
 //! 命令行与 Windows 桌面入口。
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod app;
 mod cli;
 mod config;
-#[cfg(windows)]
-mod desktop;
+mod files;
 #[cfg(any(windows, test))]
 mod logging;
+mod mock;
 
 use std::process::ExitCode;
 
@@ -20,7 +21,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let root = home.join(".lixx").join("isola");
-    let path = root.join("settings/config.toml");
+    let path = root.join("config.toml");
     if let Some(command) = command {
         return match command.run(&path) {
             Ok(value) => {
@@ -36,7 +37,7 @@ fn main() -> ExitCode {
     #[cfg(windows)]
     {
         let _guard = logging::init(&root.join("logs"));
-        match desktop::run(path, interrupts) {
+        match app::desktop::run(path, interrupts) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 tracing::error!(target:"app",kind=?err.kind(),"Desktop startup failed");

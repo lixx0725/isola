@@ -1,8 +1,8 @@
 # Isola
 
-Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.0–P1.1
+Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.1.5
 
-首版聚焦常驻本地时间。默认显示时分秒，托盘右键切换毫秒。左键托盘隐藏或显示，重复启动唤起原窗口。托盘退出或在已连接的控制台按 Ctrl+C。使用本机 Maple Mono NF CN，缺失时回退系统字体。
+本版聚焦常驻本地时间。默认显示时分秒，托盘右键切换毫秒。左键托盘隐藏或显示，重复启动唤起原窗口。托盘退出或在已连接的控制台按 Ctrl+C。使用本机 Maple Mono NF CN，缺失时回退系统字体。
 
 **这是重建版本。** 还没有时间详情、聚焦、闹钟、倒计时、秒表、天气、日历、Launcher 或设置窗口。旧功能仍在 [归档分支](https://github.com/lixx0725/isola/tree/archive/pre-rebuild)。先退出旧版再运行。程序不接管旧任务，不能用作旧版闹钟替代品。
 
@@ -30,13 +30,28 @@ $exe = ".\target\release\isola.exe"
 & $exe mock time 23:59:59.999 --milliseconds
 ```
 
-若命令行宿主不等待图形程序，可使用 `& $exe cfg | Out-Host` 查看输出。mock time 仅打印指定时刻的格式化样例，不更改系统或岛上的时间。
+若命令行宿主不等待图形程序，可使用 `& $exe cfg | Out-Host` 查看输出。上述 mock time 命令仅打印格式化样例。
+
+## 实时模拟
+
+先启动桌面实例，再从第二个终端执行。以下操作只改变 Isola 业务时间，不修改系统时间。
+
+```powershell
+$exe = ".\target\release\isola.exe"
+& $exe mock list
+& $exe mock time freeze 2026-12-31T23:59:58
+& $exe mock time advance 5s
+& $exe mock time status
+& $exe mock time resume
+```
+
+推进后读数应为 00:00:03。冻结期间不会自行走时，支持正整数 ms、s、m、h、d。用 resume 恢复，退出进程后下次启动也恢复真实时间。
 
 ## 配置与数据
 
-首次运行创建 `~/.lixx/isola/settings/config.toml`，保存后热更新。停用时间后可用 `isola cfg time.enabled true` 恢复。错误文件保留原文，运行时沿用最后有效快照，首次启动失败则使用内置默认值。日志位于 `~/.lixx/isola/logs/`。
+首次运行创建 `~/.lixx/isola/config.toml`，保存后热更新。停用时间后可用 `isola cfg time.enabled true` 恢复。错误文件保留原文，运行时沿用最后有效快照，首次启动失败则使用内置默认值。日志位于 `~/.lixx/isola/logs/`。
 
-重建版只读写最新结构，不读取、迁移或覆盖旧版根目录的 config.toml、数据库和 Windows 凭据。回到旧版时先退出本程序。详见[配置说明](docs/CONFIGURATION.md)。
+运行目录已改回根目录。只接受最新结构，不迁移旧配置；如已有不兼容文件，请自行保管并移开后重启。当前不使用数据库，不读写 Windows 天气凭据。详见[配置说明](docs/CONFIGURATION.md)。
 
 ## 开发入口
 

@@ -1,22 +1,18 @@
-//! 时间由调用者逐帧注入，系统时钟和测试样例走同一条路径。
-use crate::config::Time;
+//! 时间组件的显示规则，与通用时钟服务和配置存储隔离。
+use crate::component::Refresh;
 use jiff::civil::Time as LocalTime;
 use std::time::Duration;
 
-/// 仅对可见的时间主体安排下一次刷新。
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refresh {
-    /// 没有可见读数。
-    Idle,
-    /// 秒边界前仅需要一个定时器。
-    After(Duration),
-    /// 跟随显示器帧率，不启动一毫秒定时器。
-    Frame,
+/// 独立于持久配置的读数视图模型。
+#[derive(Clone, Copy, Default)]
+pub struct Readout {
+    /// 额外显示三位毫秒。
+    pub milliseconds: bool,
 }
-impl Time {
+impl Readout {
     /// 按当前本地时间重新对齐，系统校时后不追赶过去的帧。
     pub fn refresh(&self, at: LocalTime, visible: bool) -> Refresh {
-        if !visible || !self.enabled {
+        if !visible {
             return Refresh::Idle;
         }
         if self.milliseconds {
@@ -44,16 +40,13 @@ mod tests {
     }
     #[test]
     fn crossing_midnight() {
-        let t = Time {
-            milliseconds: true,
-            ..Time::default()
-        };
+        let t = Readout { milliseconds: true };
         assert_eq!(t.readout(mock("23:59:59.999999999")), "23:59:59.999");
         assert_eq!(t.readout(mock("00:00:00.001")), "00:00:00.001");
     }
     #[test]
     fn resync_after_rollback() {
-        let t = Time::default();
+        let t = Readout::default();
         for (at, ms) in [
             ("14:00:01.700", 300),
             ("13:00:01", 1000),
@@ -67,15 +60,10 @@ mod tests {
         assert_eq!(t.readout(mock("01:02:03.500")), "01:02:03");
     }
     #[test]
-    fn hidden_and_disabled_stop_frames() {
+    fn hidden_stops_frames() {
         let at = mock("20:30:00");
-        let mut t = Time {
-            milliseconds: true,
-            ..Time::default()
-        };
+        let t = Readout { milliseconds: true };
         assert_eq!(t.refresh(at, true), Refresh::Frame);
         assert_eq!(t.refresh(at, false), Refresh::Idle);
-        t.enabled = false;
-        assert_eq!(t.refresh(at, true), Refresh::Idle);
     }
 }

@@ -1,5 +1,7 @@
-//! 与桌面和文件系统无关的设置与时间组件。
+//! 共享服务、组件生命周期与业务规则。无桌面和磁盘依赖。
 #![forbid(unsafe_code)]
+pub mod component;
 pub mod config;
-pub mod time;
+pub mod features;
+pub mod services;
 pub use config::Preferences;

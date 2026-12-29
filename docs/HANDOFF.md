@@ -1,18 +1,18 @@
-# 接手记录 · 2026-12-29 · 0.0.1
+# 接手记录 · P1.1.5 · 0.0.1
 
-交付阶段 P1.0 / P1.1，目标分支 main。旧版完整源码在 archive/pre-rebuild（d400a7924db1b20ead6a177312b2762352dc9d97）。交付提交以 git log -1 为准。先看 AGENTS.md、README.md、ARCHITECTURE.md 和 ENGINEERING.md。设计决定和依赖取舍见 DESIGN.md，后续详细验收见 REBUILD.md。
+基线 main 4f82981026a746e4c9fe497bc123d951d1277d6e，完整旧版 archive/pre-rebuild d400a7924db1b20ead6a177312b2762352dc9d97。最新提交以 git log -1 为准。先读 AGENTS.md、README.md、ARCHITECTURE.md、ENGINEERING.md。REBUILD.md 保留后续功能与验收设计。
 
-## 当前范围
+## 本次变更
 
-单个 time 组件、秒/毫秒、时间样例、字体、配置增量写入与热更新、托盘、重复启动、Ctrl+C、英文日志。核心不再依赖旧 Page。模板进入 assets/config/config.toml，运行时使用 ~/.lixx/isola/settings/config.toml，根目录旧版文件不动。不使用 SQLite。后续天气必须保留 Windows 凭据目标。旧版功能未自动迁入，尤其不会调度任何闹钟。
+- 时间服务、配置类型、读数模型与组件视图分离。Island 只装配注册表、统一布局与调度。新增生命周期和激活测试。
+- 配置恢复 ~/.lixx/isola/config.toml，锁跟随到同级。只接受最新结构，用户自行处理旧文件。没有数据库或迁移。不读写 Windows 凭据。以后天气仍使用 Isola/QWeather/v1。
+- mock list 和离线样例可独立运行。实时 time freeze、advance、status、resume 要求已启动桌面实例，主窗口无模拟标记，排查时间不动时先检查 status。模拟快照只用于当前进程会话。
+- 没有时间详情、倒计时、闹钟、日历、天气、设置页、Launcher、通知或插件。本次未改变发布版本，未增加依赖。
 
-## 验证证据和风险
+## 验证与风险
 
-Linux Rust 1.100.1，工作区测试 18 项通过（含 trybuild 套件中的 4 个错误样例）。已执行格式、Clippy 与 MSVC 目标检查。Windows 专有测试仅编译检查。实际链接、DPI、点击穿透、托盘退出、Ctrl+C、Windows 文件事件和功耗仍需实测。非 Windows 测试过滤桌面视图；命令见 ENGINEERING.md。配置仅支持标准分节表的增量写入，错误原文不会被覆盖。若无时间读数，检查进程是否被隐藏、time.enabled 和旧实例，随后检查日志。退出后可回到归档版，两个版本不能同时运行。
+Linux Rust 1.100.1 工作区 24 项测试通过，含宏诊断、注册探针、时间边界、布局、文件协议和配置监听。格式、主机与 Windows MSVC 目标 Clippy、目标 check 见 ENGINEERING.md。当前宿主没有 Windows 桌面，不声明 Windows 链接、跨进程窗口通知或性能实测通过。文件协议测试在本地临时目录显式发送 Reload。实机需验证原生事件、重复启动、隐藏恢复、禁用时空区域、Ctrl+C、DPI 与实际帧间隔。配置增量写入使用分节表。无历史兼容要求。
 
-## 下一次从哪里开始
+## 下一个工作项
 
-1. 用 Windows Release 按 UI.md 和 PERFORMANCE.md 核验已有功能。记录实际结果。
-2. P1.2 先在 crates/isola-core/src 添加倒计时状态与可控时间测试。复查归档的 crates/isola-core/src/features/time/countdown.rs 和宿主 runtime 逻辑，不复制旧 Page。区分运行、暂停、结束、取消，禁用应清除恢复状态；隐藏不应终止任务。
-3. 接入第二种组件行为后再归纳实际共用接口。SQLite 仅在确需持久化时加入，不引入 migrate。所有功能设置经 config::candidate 和 config::commit，保存成功再执行停用副作用。
-4. 维护文档、测试和归档交付。禁止将路线图里的设置窗口、天气、消息通道、整岛抖动等写成已有能力。
+先核验 README 的实时模拟命令。P1.2 从 isola-core/src/features/ 的倒计时状态机与测试开始。分开暂停、取消、完成、禁用与隐藏。按业务 elapsed 推进，切换时钟不污染真实状态。按需加入最新 SQLite 结构，不引入迁移。倒计时属于 time 的附加内容，不向一级组件注册表塞入 time.timer。先参照 ENGINEERING.md 的新增步骤。待验证实际共用逻辑后再接秒表与闹钟。

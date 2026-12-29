@@ -2540,7 +2540,6 @@ version = "0.0.1"
 dependencies = [
  "gpui",
  "isola-core",
- "jiff 1.1.1",
  "tracing",
 ]
 
