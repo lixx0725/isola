@@ -11,3 +11,4 @@ pub trait Task<Services>: Send + Sync {
     /// 不直接持有视图。完成后由宿主校验派发票据。
     fn run(&self, services: &Services) -> impl Future<Output = Self::Output> + Send;
 }
+pub mod config;

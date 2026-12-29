@@ -10,6 +10,12 @@ pub struct Theme {
     pub weight: FontWeight,
     /// 前景色。
     pub foreground: u32,
+    /// 辅助文字。
+    pub secondary: u32,
+    /// 强调刻度。
+    pub accent: u32,
+    /// 面板底色。
+    pub surface: u32,
 }
 impl Theme {
     /// 按本地可用字体构造主题。
@@ -19,6 +25,9 @@ impl Theme {
             size: 15.,
             weight: FontWeight(500.),
             foreground: 0xf8f8fa,
+            secondary: 0xaaaab0,
+            accent: 0xffb141,
+            surface: 0x101012,
         }
     }
 }
@@ -34,3 +43,27 @@ fn local_font(cx: &App, requested: &str) -> gpui::SharedString {
     tracing::warn!(target:"app","Requested font unavailable, using system font");
     ".SystemUIFont".into()
 }
+
+use gpui::{Styled, px, rgb};
+/// 设计约定：根节点设置可继承文本属性，子节点只覆盖语义差异。布局与背景仍属控件。
+pub trait TextStyleExt: Styled {
+    /// 基础字重与字号同样用于常驻组件的字形测量。
+    fn body_style(self, theme: &Theme) -> Self {
+        self.font_family(theme.font.clone())
+            .font_weight(theme.weight)
+            .text_size(px(theme.size))
+            .line_height(px(20.))
+            .text_color(rgb(theme.foreground))
+    }
+    /// 次级标题、日期等小字。
+    fn caption(self, theme: &Theme) -> Self {
+        self.text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(rgb(theme.secondary))
+    }
+    /// 紧凑面板中的大数字。
+    fn headline(self, size: f32) -> Self {
+        self.text_size(px(size)).line_height(px(56.))
+    }
+}
+impl<T: Styled> TextStyleExt for T {}

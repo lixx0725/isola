@@ -1,9 +1,9 @@
 //! 岛只负责统一排版、外壳、裁剪和刷新，不读取特定组件的配置。
 mod surface;
 use crate::{
-    components::{Appearance, Compact, RenderContext},
+    components::{Appearance, RenderContext, View},
     layout::{GAP, Row},
-    theme::Theme,
+    theme::{TextStyleExt, Theme},
 };
 use gpui::{Task, Window, div, prelude::*, px};
 use isola_core::{
@@ -28,7 +28,7 @@ pub struct Island<P: Appearance> {
     /// 最近的配置快照。
     prefs: P,
     /// 注册表拥有展示实例与生命周期。
-    components: ComponentRegistry<P, dyn Compact<P>>,
+    components: ComponentRegistry<P, dyn View<P>>,
     /// 布局缓存。
     row: Row,
     /// 共享主题。
@@ -50,7 +50,7 @@ impl<P: Appearance> Island<P> {
     /// 首次渲染前完成注册、激活和测量。
     pub fn new(
         prefs: P,
-        components: ComponentRegistry<P, dyn Compact<P>>,
+        components: ComponentRegistry<P, dyn View<P>>,
         services: AppServices,
         clip: Clip,
         window: &mut Window,
@@ -85,19 +85,24 @@ impl<P: Appearance> Island<P> {
             preferences: &self.prefs,
             services: &self.services,
         });
-        if !self
-            .components
-            .active()
-            .any(|c| Some(c.descriptor().id) == self.opened && c.panel().is_some())
-        {
-            self.opened = None;
-        }
         self.row = Row::measure(
             self.components
                 .active()
+                .filter_map(|c| c.compact())
                 .map(|c| c.measure(window, &self.theme)),
             WIDTH - 32.,
         );
+        // 组件被停用或收纳时必须一并收起面板，避免透明区域继续拦截鼠标。
+        if let Some(id) = self.opened
+            && !self
+                .components
+                .active()
+                .filter(|c| c.compact().is_some())
+                .take(self.row.slots.len())
+                .any(|c| c.descriptor().id == id && c.panel().is_some())
+        {
+            self.opened = None;
+        }
         self.wake = None;
     }
     /// 换源只刷新当前帧，不重新测量字体。
@@ -192,6 +197,7 @@ impl<P: Appearance> Render for Island<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.clip_surface(window);
         let mut root = div()
+            .body_style(&self.theme)
             .relative()
             .size_full()
             .track_focus(&self.focus)
@@ -223,7 +229,13 @@ impl<P: Appearance> Render for Island<P> {
             .items_center()
             .justify_center()
             .child(surface::capsule());
-        for (component, slot) in self.components.active().zip(&self.row.slots) {
+        // 设计约定：绘制和测量必须过滤相同的能力，否则无常驻内容的组件会错占槽位。
+        for ((view, component), slot) in self
+            .components
+            .active()
+            .filter_map(|view| view.compact().map(|compact| (view, compact)))
+            .zip(&self.row.slots)
+        {
             next = next.merge(component.refresh(&context));
             let mut slot_view = div()
                 .w(px(*slot))
@@ -232,8 +244,8 @@ impl<P: Appearance> Render for Island<P> {
                 .items_center()
                 .justify_center()
                 .child(component.render_compact(&context));
-            if let Some(panel) = component.panel() {
-                let id = component.descriptor().id;
+            if let Some(panel) = view.panel() {
+                let id = view.descriptor().id;
                 slot_view = slot_view.cursor_pointer().on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |view, _, window, cx| {

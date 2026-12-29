@@ -92,6 +92,9 @@ pub fn run(
                 cx.update(|cx| cx.quit());
                 return;
             };
+            // 设计约定：成功取得 GPUI 窗口后才发布就绪；不能把子进程创建成功当成可用。
+            let _ready = isola_platform::mark_ready()
+                .map_err(|_| tracing::warn!(target:"app","Ready marker unavailable"));
             let tray = desktop
                 .tray()
                 .map(Rc::new)
@@ -165,6 +168,7 @@ pub fn run(
                     Err(_) => break,
                 }
             }
+            drop(_ready);
             drop(monitor);
             drop(desktop);
         })

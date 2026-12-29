@@ -1,6 +1,6 @@
 //! 单线程串行化磁盘通知和托盘命令。文件监听回调不读盘。
+use crate::settings::Preferences;
 use crate::{app::action::Action, config, mock::session::Session};
-use isola_components::Preferences;
 use isola_core::services::AppServices;
 use notify::{RecursiveMode, Watcher};
 use std::{

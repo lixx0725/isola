@@ -1,5 +1,5 @@
 //! 时间组件配置与快捷入口。
-use crate::config::Editor;
+use isola_core::settings::Editor;
 use serde::{Deserialize, Serialize};
 /// 关闭组件和隐藏窗口是独立操作。
 #[derive(

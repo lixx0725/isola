@@ -16,7 +16,9 @@ use tray_icon::{
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
-    System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+    System::Threading::{
+        CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForMultipleObjects,
+    },
     UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindowAsync},
 };
 
@@ -76,14 +78,52 @@ fn named_event(name: &str) -> io::Result<(Arc<OwnedHandle>, bool)> {
     let event = Arc::new(unsafe { OwnedHandle::from_raw_handle(raw) });
     Ok((event, existing == ERROR_ALREADY_EXISTS))
 }
+/// 设计约定：探测不能用 CreateEventW，否则正在启动的主实例可能误判已有进程。
+fn open_event(name: &str) -> io::Result<Option<OwnedHandle>> {
+    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: 名称在调用期间以 NUL 结尾，零继承标记不向子进程泄漏句柄。
+    let raw = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if raw.is_null() {
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(error);
+    }
+    // SAFETY: OpenEventW 为非空返回值创建独立句柄，转交 OwnedHandle 恰好一次。
+    Ok(Some(unsafe { OwnedHandle::from_raw_handle(raw) }))
+}
+/// 当前会话是否已有主实例，包含初始化阶段。
+pub fn running() -> io::Result<bool> {
+    Ok(open_event(NAME)?.is_some())
+}
+/// 窗口成功打开后才允许后台启动命令报告成功。
+pub fn ready() -> io::Result<bool> {
+    Ok(open_event(&format!("{NAME}.Ready"))?.is_some())
+}
+/// 由桌面事件循环持有就绪标记，退出时自动释放。
+pub fn mark_ready() -> io::Result<Arc<OwnedHandle>> {
+    Ok(named_event(&format!("{NAME}.Ready"))?.0)
+}
+/// 只向当前会话的主循环投递正常退出请求，不枚举或终止其他进程。
+pub fn request_stop() -> io::Result<bool> {
+    send_existing(&format!("{NAME}.Quit"))
+}
+/// 打开、发送并立即释放探测句柄，避免调用者持有主实例的存活标记。
+fn send_existing(name: &str) -> io::Result<bool> {
+    let Some(event) = open_event(name)? else {
+        return Ok(false);
+    };
+    signal(&event)?;
+    Ok(true)
+}
 /// 只通知已有实例。没有运行实例时配置留待下次启动加载。
 pub fn notify_preferences() {
     let _ = notify_running();
 }
 /// 通知已有实例重读配置。
 pub fn notify_running() -> bool {
-    named_event(&format!("{NAME}.Reload"))
-        .is_ok_and(|(event, existing)| existing && signal(&event).is_ok())
+    send_existing(&format!("{NAME}.Reload")).unwrap_or(false)
 }
 
 impl Desktop {
@@ -104,17 +144,23 @@ impl Desktop {
         let stop = stopping.clone();
         let listener = event.clone();
         let (reload, _) = named_event(&format!("{name}.Reload"))?;
+        let (quit, _) = named_event(&format!("{name}.Quit"))?;
         let sender = tx.clone();
         let worker = thread::Builder::new()
             .name("isola-activation".into())
             .spawn(move || {
-                let handles = [listener.as_raw_handle(), reload.as_raw_handle()];
+                let handles = [
+                    listener.as_raw_handle(),
+                    reload.as_raw_handle(),
+                    quit.as_raw_handle(),
+                ];
                 loop {
-                    // SAFETY: 线程持有两个事件的强引用，数组长度与参数一致，等待不会移交所有权。
-                    let index = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    // SAFETY: 线程持有三个事件的强引用，数组长度与参数一致，等待不会移交所有权。
+                    let index = unsafe { WaitForMultipleObjects(3, handles.as_ptr(), 0, INFINITE) };
                     let action = match index {
                         WAIT_OBJECT_0 => DesktopAction::Show,
                         n if n == WAIT_OBJECT_0 + 1 => DesktopAction::Reload,
+                        n if n == WAIT_OBJECT_0 + 2 => DesktopAction::Quit,
                         _ => break,
                     };
                     if stop.load(Ordering::Acquire) || sender.try_send(action).is_err() {
@@ -276,7 +322,19 @@ mod tests {
             assert!(Instant::now() < timeout, "Activation timed out");
             thread::sleep(Duration::from_millis(10));
         }
+        assert!(send_existing(&format!("{name}.Quit")).unwrap());
+        let timeout = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(action) = first.actions.try_recv() {
+                assert_eq!(action, DesktopAction::Quit);
+                break;
+            }
+            assert!(Instant::now() < timeout, "Timed out waiting for quit");
+            thread::sleep(Duration::from_millis(10));
+        }
         drop(first);
+        assert!(open_event(&name).unwrap().is_none());
+        assert!(!send_existing(&format!("{name}.Quit")).unwrap());
         assert!(Desktop::start_named(&name).unwrap().is_some());
     }
 }

@@ -8,6 +8,9 @@ mod windows;
 #[cfg(windows)]
 pub use console::console_interrupts;
 #[cfg(windows)]
-pub use desktop::{Desktop, DesktopAction, Tray, notify_preferences, notify_running, show_window};
+pub use desktop::{
+    Desktop, DesktopAction, Tray, mark_ready, notify_preferences, notify_running, ready,
+    request_stop, running, show_window,
+};
 #[cfg(windows)]
 pub use windows::clip_window;

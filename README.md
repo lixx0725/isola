@@ -1,12 +1,24 @@
 # Isola
 
-Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.1.6
+Windows 单屏桌面时间岛 · Rust 2024 / GPUI · 0.0.1 · P1.1.7
 
 本版聚焦常驻本地时间。默认显示时分秒，点击时间打开详情，再点时间、按 Esc 或窗口失焦收起。面板和托盘均可切换毫秒。左键托盘隐藏或显示，重复启动唤起原窗口。托盘退出或在已连接的控制台按 Ctrl+C。使用本机 Maple Mono NF CN，缺失时回退系统字体。
 
 **这是重建版本。** 还没有双击聚焦、闹钟、倒计时、秒表、天气、日历、Launcher 或设置窗口。旧功能仍在 [归档分支](https://github.com/lixx0725/isola/tree/archive/pre-rebuild)。先退出旧版再运行。程序不接管旧任务，不能用作旧版闹钟替代品。
 
-## 构建和使用
+## 安装与启动
+
+Windows MSVC 环境下，解压后在包含 Cargo.toml 的 Isola 目录执行。首次安装前确认 PATH 中有 Cargo 的 bin 目录。
+
+```powershell
+cargo install --path crates/isola --locked --force
+isola start
+isola status
+```
+
+命令名是 isola。安装后在任意目录直接运行 isola 可显示已有窗口。isola start 在后台启动，已运行时保持显隐状态。isola stop 请求正常退出，isola restart 等待旧实例释放后重新启动。安装、更新、卸载和故障排查见 [安装指南](docs/INSTALL.md)。
+
+## 开发构建和使用
 
 安装 Rust stable MSVC、Visual Studio C++ 桌面生成工具及 Windows SDK。在项目根目录使用 PowerShell。源码包不含可执行文件、字体、密钥或节假日数据。
 

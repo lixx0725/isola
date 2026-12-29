@@ -137,6 +137,7 @@ impl<T> Center<T> {
     pub fn release(&mut self, owner: ComponentId) {
         self.0.retain(|(_, n)| n.id.owner != owner)
     }
+    /// 使用真实单调时间清理，冻结业务时钟不会延长卡片寿命。
     fn expire(&mut self, now: Instant) {
         self.0.retain(|(_, n)| n.expires > now)
     }

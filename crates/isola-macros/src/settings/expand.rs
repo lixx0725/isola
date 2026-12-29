@@ -3,7 +3,7 @@ use super::attrs::{Options, Root};
 use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream as Tokens;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, Fields, Ident, Result};
+use syn::{Data, DeriveInput, Error, Fields, Result};
 /// 只允许显式登记的叶字段或分组，避免新增字段意外进入 CLI。
 pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
     let prefix = Root::from_derive_input(&input).map_err(Error::from)?.path;
@@ -13,14 +13,6 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
     };
     let Fields::Named(fields) = data.fields else {
         return Err(Error::new_spanned(name, "Settings requires named fields"));
-    };
-    let access = if prefix.is_empty() {
-        vec![]
-    } else {
-        prefix
-            .split('.')
-            .map(syn::parse_str::<Ident>)
-            .collect::<Result<Vec<_>>>()?
     };
     let mut constants = vec![];
     let mut entries = vec![];
@@ -59,7 +51,7 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
             no_ui,
         } = opts;
         if group {
-            groups.push(quote! {<#ty>::collect_settings(out);});
+            groups.push(quote! {<#ty>::collect_settings(out,move |root| &get(root).#field, move |root| &mut get_mut(root).#field);});
             continue;
         }
         let description = f
@@ -85,25 +77,25 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
         } else {
             format!("{prefix}.{field}")
         };
-        constants.push(quote!{#[doc=#title] pub const #id:crate::config::SettingId=crate::config::SettingId(#key);});
+        constants.push(quote!{#[doc=#title] pub const #id:isola_core::settings::SettingId=isola_core::settings::SettingId(#key);});
         let aliases: Vec<_> = alias
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .collect();
         entries.push(quote!{
-            crate::config::Setting {
+            isola_core::settings::Setting {
                 id:Self::#id, key:#key,aliases:&[#(#aliases),*],description:#description,title:#title,editor:#editor,
                 sensitive:#sensitive,cli:#cli,ui:#ui,quick:#quick,internal:#internal,
-                read:|p|serde_json::to_value(&p.#(#access.)*#field).expect("serializable preference"),
-                changed:|a,b|a.#(#access.)*#field!=b.#(#access.)*#field,
-                assign:|p,v|{
-                    p.#(#access.)*#field=match v{
-                        Some(value)=>serde_json::from_value::<#ty>(value).map_err(|_|crate::config::Code::InvalidValue)?,
-                        None=>crate::Preferences::default().#(#access.)*#field,
+                read:Box::new(move |p|serde_json::to_value(&get(p).#field).expect("serializable preference")),
+                changed:Box::new(move |a,b|get(a).#field!=get(b).#field),
+                assign:Box::new(move |p,v|{
+                    get_mut(p).#field=match v{
+                        Some(value)=>serde_json::from_value::<#ty>(value).map_err(|_|isola_core::settings::Code::InvalidValue)?,
+                        None=>get(&R::default()).#field.clone(),
                     };
                     Ok(())
-                },
+                }),
             }
         });
     }
@@ -113,7 +105,10 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
     Ok(quote! {
         impl #name {
             #(#constants)*
-            pub(crate) fn collect_settings(out:&mut Vec<crate::config::Setting>){
+            /// 设计约定：组合方决定字段投影，宏不依赖宿主类型或成员访问路径。
+            pub fn collect_settings<R:Default+'static>(out:&mut Vec<isola_core::settings::Setting<R>>,
+                get:impl Fn(&R)->&Self+Copy+Send+Sync+'static,
+                get_mut:impl Fn(&mut R)->&mut Self+Copy+Send+Sync+'static){
                 #(out.push(#entries);)*
                 #(#groups)*
             }

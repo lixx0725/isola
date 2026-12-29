@@ -1,6 +1,6 @@
-# P1.1.6 工程导览
+# P1.1.7 工程导览
 
-时钟服务始终独立于时间组件。窗口只知道注册项支持 Compact，不知道读数如何构成。目录均相对 crates/。
+时钟服务始终独立于时间组件。窗口按 View 按需借用 Compact、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
 
 | 位置 | 责任 |
 |---|---|
@@ -12,8 +12,8 @@
 | isola-core/src/services/ | AppServices、FrameSnapshot、Clock、SystemClock、MockClock |
 | isola-core/src/component/ | 身份、描述、生命周期、泛型注册表、刷新需求合并 |
 | isola-components/src/time/readout.rs | Readout 负责格式化和时间组件刷新策略，不属于持久设置 |
-| isola-components/src/config/、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
-| isola-ui/src/components/ | Compact、Panel、Preview 与 RenderContext 展示契约 |
+| isola/src/settings/、isola-core/src/settings.rs、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
+| isola-ui/src/components/ | View、Compact、Panel、Preview 与 RenderContext 展示契约 |
 | isola-ui/src/island/、layout.rs、theme.rs | 可见行、外壳、命中区、统一唤醒与字体解析 |
 | isola-platform/src/ | 会话命名事件、控制台、托盘、Win32 区域与句柄 |
 | isola-components/src/lib.rs、time/ | 显式装配、时间配置、视图生命周期、紧凑内容和面板 |
@@ -24,7 +24,7 @@
 
 1. desktop 装配真实时钟与窗口。宿主将 register_components 的结果传给 Island::new。ComponentRegistry 保存每个组件一次，拒绝重复或空身份。当前只注册 time。
 2. reconcile 对比已激活状态与 descriptor.enabled。首次启用调用 activate，持续启用调用 update，停用调用 deactivate。销毁时逆序释放剩余活动项。ComponentContext 仅借用已校验配置和共享服务。托盘显隐不改变启用状态。
-3. rebuild 按活动顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
+3. rebuild 从活动实例中筛选提供 Compact 的组件，按顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
 4. 每帧只采样一次。RenderContext 借用 FrameSnapshot 和 Theme。组件构建内部元素并返回 Refresh。外壳只组合容器，取最早唤醒，最多持有一个定时任务。隐藏、禁用、换源会撤销旧任务。只读 UI 时刻始终使用 Instant。
 
 ## 写入与事件路径

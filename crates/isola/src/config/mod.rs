@@ -1,8 +1,5 @@
 //! 最新格式配置文件。宿主负责互斥与原子写入，校验统一交给核心。
-use isola_components::{
-    Preferences,
-    config::{self, Edit, Issue, Source},
-};
+use crate::settings::{self, Edit, Issue, Preferences, Source};
 use std::{
     fs,
     io::{self, ErrorKind},
@@ -32,7 +29,7 @@ fn decode(text: &str) -> Result<Preferences, Error> {
         return Err(Error::Format);
     }
     let prefs = toml::from_str(text).map_err(|_| Error::Format)?;
-    config::check(&prefs).map_err(Error::Invalid)?;
+    settings::check(&prefs).map_err(Error::Invalid)?;
     Ok(prefs)
 }
 /// 查询命令不产生文件。
@@ -55,7 +52,7 @@ pub fn initialize(path: &Path) -> Result<Preferences, Error> {
 }
 /// 逐层定位表，保留原文中与此次编辑无关的注释。
 fn patch(doc: &mut DocumentMut, edit: &Edit) -> Result<(), Error> {
-    let key = edit.id.setting().key;
+    let key = edit.id.0;
     let mut table = doc.as_table_mut();
     let mut parts = key.split('.').peekable();
     while let Some(part) = parts.next() {
@@ -111,7 +108,7 @@ pub fn commit(
     };
     let base = decode(&text)?;
     let edits = edits(&base);
-    let next = config::candidate(&base, source, &edits).map_err(Error::Invalid)?;
+    let next = settings::candidate(&base, source, &edits).map_err(Error::Invalid)?;
     let mut doc = text.parse::<DocumentMut>().map_err(|_| Error::Format)?;
     for edit in &edits {
         patch(&mut doc, edit)?;

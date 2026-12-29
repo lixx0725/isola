@@ -1,9 +1,47 @@
-//! 岛级设置。预留能力可以先持久化，消费时再按全局策略裁决。
-use super::Editor;
-use isola_macros::{SettingValue, Settings};
+//! 外观、预览和动效的持久设置，独立于 Windows 渲染。
+use isola_core::settings::Editor;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+/// 字体分组与未来阴影等外观设置独立。
+#[derive(
+    Clone,
+    Default,
+    Debug,
+    PartialEq,
+    Deserialize,
+    Serialize,
+    garde::Validate,
+    isola_macros::Settings,
+)]
+#[settings(path = "appearance")]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    /// 使用本机字体。
+    #[setting(group)]
+    #[garde(dive)]
+    pub font: Font,
+}
+/// 可编辑的字体信息。
+#[derive(
+    Clone, Debug, PartialEq, Deserialize, Serialize, garde::Validate, isola_macros::Settings,
+)]
+#[settings(path = "appearance.font")]
+#[serde(default, deny_unknown_fields)]
+pub struct Font {
+    /// 系统字体族名。拒绝空白和控制字符。
+    #[setting(cli,alias="font.family",title="字体",editor=Editor::Text)]
+    #[garde(length(chars, min = 1, max = 96))]
+    pub family: String,
+}
+impl Default for Font {
+    fn default() -> Self {
+        Self {
+            family: "Maple Mono NF CN".into(),
+        }
+    }
+}
 
+use isola_macros::{SettingValue, Settings};
+use std::time::Duration;
 /// 全局动效上限。
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize, SettingValue)]
 #[serde(rename_all = "lowercase")]
@@ -26,35 +64,6 @@ pub struct Motion {
     /// 控制所有组件允许使用的动效。
     #[setting(cli,title="动效模式",editor=Editor::Choice(MotionMode::OPTIONS))]
     pub mode: MotionMode,
-}
-/// 整岛抖动强度。
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, SettingValue)]
-#[serde(rename_all = "lowercase")]
-pub enum Shake {
-    /// 关闭
-    Off,
-    /// 开启，强度 1 到 5
-    On(usize),
-}
-/// 通知默认策略。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Settings)]
-#[settings(path = "notification")]
-#[serde(default, deny_unknown_fields)]
-pub struct Notification {
-    /// 是否接收静默提醒。
-    #[setting(cli,title="启用通知",editor=Editor::Toggle)]
-    pub enabled: bool,
-    /// 重要提醒的抖动强度，允许 1 到 5。
-    #[setting(cli,title="整岛抖动",editor=Editor::Choice(Shake::OPTIONS))]
-    pub shake: Shake,
-}
-impl Default for Notification {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            shake: Shake::On(2),
-        }
-    }
 }
 /// 预览设置。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Settings)]
@@ -90,38 +99,24 @@ impl Delay {
         self.0
     }
 }
+/// 时长的统一文本格式，TOML 和设置描述访问器共用。
 mod interval {
     use super::*;
+    /// 写入整毫秒，避免浮点舍入。
     pub fn serialize<S: serde::Serializer>(v: &Duration, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&format!("{}ms", v.as_millis()))
     }
+    /// 拒绝无法无损转换成毫秒的输入。
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
         let raw = String::deserialize(d)?;
         parse(&raw).ok_or_else(|| {
             serde::de::Error::custom("Expected 1ms to 60s with millisecond precision")
         })
     }
+    /// 限制预览延迟，防止零延迟误触和异常长的悬停等待。
     pub fn parse(raw: &str) -> Option<Duration> {
         let v = Duration::try_from(raw.parse::<jiff::SignedDuration>().ok()?).ok()?;
         (v <= Duration::from_secs(60) && !v.is_zero() && v.subsec_nanos().is_multiple_of(1_000_000))
             .then_some(v)
-    }
-}
-
-impl super::Preferences {
-    /// 来源先选择等级，全局开关和减少动态效果始终具有最终约束权。
-    pub fn notice_policy(
-        &self,
-        level: isola_runtime::notice::Level,
-    ) -> isola_runtime::notice::Policy {
-        let strength = match (self.motion.mode, self.notification.shake) {
-            (MotionMode::Off | MotionMode::Reduced, _) | (_, Shake::Off) => 0,
-            (_, Shake::On(v)) => v.min(5) as u8,
-        };
-        isola_runtime::notice::Policy {
-            enabled: self.notification.enabled,
-            level,
-            strength,
-        }
     }
 }

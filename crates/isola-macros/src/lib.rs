@@ -12,8 +12,19 @@ pub fn settings(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// 必须同时声明三项，避免默认值无意间落在范围之外。
+#[derive(darling::FromVariant)]
+#[darling(attributes(setting))]
+struct Bounds {
+    /// 参数下限。
+    min: usize,
+    /// 参数上限。
+    max: usize,
+    /// 选中枚举项时的初始参数。
+    default: usize,
+}
 /// 为小写枚举生成选择列表，复杂结构需显式设计专用编辑器。
-#[proc_macro_derive(SettingValue)]
+#[proc_macro_derive(SettingValue, attributes(setting))]
 pub fn setting_value(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = input.ident;
@@ -25,13 +36,25 @@ pub fn setting_value(input: TokenStream) -> TokenStream {
     let mut values = Vec::new();
     for variant in data.variants {
         let key = variant.ident.to_string().to_lowercase();
-        let number = match variant.fields {
-            syn::Fields::Unit => false,
+        let number = match &variant.fields {
+            syn::Fields::Unit if !variant.attrs.iter().any(|a| a.path().is_ident("setting")) => {
+                quote::quote!(None)
+            }
             syn::Fields::Unnamed(fields)
                 if fields.unnamed.len() == 1
                     && matches!(&fields.unnamed[0].ty,syn::Type::Path(p) if p.path.is_ident("usize")) =>
             {
-                true
+                use darling::FromVariant;
+                let Bounds { min, max, default } = match Bounds::from_variant(&variant) {
+                    Ok(b) => b,
+                    Err(e) => return e.write_errors().into(),
+                };
+                if !(min..=max).contains(&default) {
+                    return Error::new_spanned(variant.ident, "default must be within min..=max")
+                        .into_compile_error()
+                        .into();
+                }
+                quote::quote!(Some(::isola_core::settings::NumberSpec{min:#min,max:#max,default:#default}))
             }
             _ => {
                 return Error::new_spanned(variant.ident, "expected unit or (usize)")
@@ -54,11 +77,13 @@ pub fn setting_value(input: TokenStream) -> TokenStream {
                 }
             })
             .unwrap_or_else(|| key.clone());
-        values.push(quote::quote! {crate::config::Variant{name:#key,label:#label,number:#number}});
+        values.push(
+            quote::quote! {::isola_core::settings::Variant{name:#key,label:#label,number:#number}},
+        );
     }
     quote::quote! {impl #name {
         /// 与枚举声明顺序一致的选项。
-        pub const OPTIONS:&'static [crate::config::Variant]=&[#(#values),*];
+        pub const OPTIONS:&'static [::isola_core::settings::Variant]=&[#(#values),*];
     }}
     .into()
 }

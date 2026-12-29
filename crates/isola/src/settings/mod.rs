@@ -1,92 +1,18 @@
-//! 设置元数据和访问边界。CLI 别名仅在入口解析，持久化只使用规范路径。
-use garde::Validate;
-use serde_json::Value;
-use std::sync::LazyLock;
-
-/// 程序内部的稳定标识，不按枚举顺序序列化。
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct SettingId(pub(crate) &'static str);
-mod behavior;
-pub use behavior::{Delay, Motion, MotionMode, Notification, Preview, Shake};
+//! 根配置与字段访问器的唯一装配点。
 mod preferences;
-pub use preferences::{Appearance, Font, Preferences};
-/// CLI 与窗口共用的输入类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Editor {
-    /// 布尔值。
-    Toggle,
-    /// UTF-8 文本。
-    Text,
-    /// 正时长，文本形式如 260ms。
-    Duration,
-    /// 枚举及可选的整数参数。
-    Choice(&'static [Variant]),
-}
-/// 区分用户操作与程序状态写入。
-#[derive(Clone, Copy)]
-pub enum Source {
-    /// 命令行。
-    Cli,
-    /// 设置页。
-    Settings,
-    /// 岛内开关。
-    Quick,
-    /// 计时等内部记忆。
-    Internal,
-}
-/// 不包含输入原文的错误类别。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Code {
-    /// 类型或选项不合法。
-    InvalidValue,
-    /// 数值越界。
-    Range,
-    /// 未开放此入口。
-    Denied,
-}
-/// 通过 ID 定位错误，调用端可自行翻译。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Issue {
-    /// 出错字段。
-    pub id: SettingId,
-    /// 校验失败的原因。
-    pub code: Code,
-}
-/// 只读注册项。访问函数由 Settings 派生，避免反射和手写路径赋值。
-pub struct Setting {
-    /// 稳定标识。
-    pub id: SettingId,
-    /// TOML 规范键。
-    pub key: &'static str,
-    /// 仅供命令行使用，多个别名指向同一描述。
-    pub aliases: &'static [&'static str],
-    /// 从字段文档生成 CLI 与窗口共用的帮助。
-    pub description: &'static str,
-    /// 展示用标题。
-    pub title: &'static str,
-    /// 输入类型及范围。
-    pub editor: Editor,
-    /// 列表和日志隐藏值。
-    pub sensitive: bool,
-    /// 允许命令行读取与写入。
-    pub cli: bool,
-    /// 在设置页展示。
-    pub ui: bool,
-    /// 岛上有直接入口。
-    pub quick: bool,
-    /// 仅内部状态可写。
-    pub internal: bool,
-    /// 单字段序列化，空值保留为 null。
-    pub(crate) read: fn(&Preferences) -> Value,
-    /// 用具体 Rust 类型比较两个快照。
-    pub(crate) changed: fn(&Preferences, &Preferences) -> bool,
-    /// 赋给临时快照，None 表示重置为默认值。
-    pub(crate) assign: fn(&mut Preferences, Option<Value>) -> Result<(), Code>,
-}
+use garde::Validate;
+use isola_core::settings::Code;
+pub use isola_core::settings::{Edit, Editor, Issue, Source};
+use isola_runtime::config::{Notification, Shake};
+use isola_ui::config::{Font, Motion, Preview};
+pub use preferences::Preferences;
+use std::sync::LazyLock;
+/// 宿主对强类型根配置的访问器。
+pub type Setting = isola_core::settings::Setting<Preferences>;
 /// 由根配置显式组合，首次查询时建立一次。
 static REGISTRY: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let mut out = Vec::new();
-    Preferences::collect_settings(&mut out);
+    Preferences::collect_settings(&mut out, |p| p, |p| p);
     // 设计约定：小型静态清单只在初始化检查冲突，查询不维护第二份索引。
     let mut seen = std::collections::HashSet::new();
     for entry in &out {
@@ -101,45 +27,18 @@ static REGISTRY: LazyLock<Vec<Setting>> = LazyLock::new(|| {
 pub fn registry() -> &'static [Setting] {
     &REGISTRY
 }
-impl SettingId {
-    /// 程序内引用的 ID 都必须在注册表中存在。
-    pub fn setting(self) -> &'static Setting {
-        registry()
-            .iter()
-            .find(|s| s.id == self)
-            .expect("registered setting")
-    }
-}
 /// 命令行不暴露内部项，拒绝前缀猜测。
 pub fn resolve(key: &str) -> Option<&'static Setting> {
     registry()
         .iter()
         .find(|s| s.cli && !key.is_empty() && (key == s.key || s.aliases.contains(&key)))
 }
-impl Setting {
-    /// 单项读取，不序列化整个配置。
-    pub fn value(&self, p: &Preferences) -> Value {
-        (self.read)(p)
-    }
-    /// 判断当前设置的有效值是否变化。
-    pub fn changed(&self, a: &Preferences, b: &Preferences) -> bool {
-        (self.changed)(a, b)
-    }
-}
-/// UI 草稿和 CLI 均使用强类型目标，None 表示恢复默认。
-#[derive(Debug, Clone)]
-pub struct Edit {
-    /// 规范字段。
-    pub id: SettingId,
-    /// 候选值。
-    pub value: Option<Value>,
-}
 /// TOML 和交互式编辑共用业务校验。
 pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
     let mut errors = Vec::new();
     if p.system.time.zone().is_err() {
         errors.push(Issue {
-            id: preferences::ClockConfig::TIMEZONE,
+            id: isola_core::services::config::ClockConfig::TIMEZONE,
             code: Code::InvalidValue,
         });
     }
@@ -157,7 +56,7 @@ pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
         }
     }
     if let Shake::On(n) = p.notification.shake
-        && !(1..=5).contains(&n)
+        && !Shake::strength().accepts(n)
     {
         errors.push(Issue {
             id: Notification::SHAKE,
@@ -186,7 +85,13 @@ pub fn candidate(
     let mut next = base.clone();
     let mut errors = Vec::new();
     for edit in edits {
-        let field = edit.id.setting();
+        let Some(field) = registry().iter().find(|field| field.id == edit.id) else {
+            errors.push(Issue {
+                id: edit.id,
+                code: Code::Denied,
+            });
+            continue;
+        };
         let allowed = match source {
             Source::Cli => field.cli,
             Source::Settings => field.ui,
@@ -214,7 +119,7 @@ pub fn candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::Time;
+    use isola_components::time::Time;
     #[test]
     fn registration_is_unique() {
         let mut keys = std::collections::HashSet::new();
@@ -269,15 +174,25 @@ mod tests {
         p.appearance.font.family = "字".repeat(97);
         assert_eq!(check(&p).unwrap_err()[0].id, Font::FAMILY);
     }
-}
 
-/// 一个可选值。首版只支持无参或单个 usize 参数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Variant {
-    /// 与 serde 的小写持久化名称一致。
-    pub name: &'static str,
-    /// 用户可读提示。
-    pub label: &'static str,
-    /// 需要额外提供整数。
-    pub number: bool,
+    #[test]
+    fn motion_policy_and_alias_share_the_registry() {
+        use isola_runtime::notice::{Environment, Level, Motion};
+        let mut p = Preferences::default();
+        assert!(std::ptr::eq(
+            resolve("time.ms").unwrap(),
+            resolve("time.milliseconds").unwrap()
+        ));
+        assert_eq!(
+            p.notice_policy(Level::Important)
+                .motion(Environment::default()),
+            Motion::Shake(2)
+        );
+        p.motion.mode = isola_ui::config::MotionMode::Off;
+        assert_eq!(
+            p.notice_policy(Level::Important)
+                .motion(Environment::default()),
+            Motion::None
+        );
+    }
 }

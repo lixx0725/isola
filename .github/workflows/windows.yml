@@ -24,3 +24,14 @@ jobs:
         run: cargo +stable test --workspace --locked
       - name: Build
         run: cargo +stable build --release --locked -p isola
+      - name: Verify Cargo installation and CLI
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "isola-install"
+          cargo +stable install --path crates/isola --locked --force --root $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $root "bin/isola.exe"
+          foreach ($arg in @("--version", "status")) {
+            $proc = Start-Process -FilePath $exe -ArgumentList $arg -NoNewWindow -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+          }

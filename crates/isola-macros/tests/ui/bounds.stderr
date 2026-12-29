@@ -1,0 +1,5 @@
+error: default must be within min..=max
+ --> tests/ui/bounds.rs:5:5
+  |
+5 |     On(usize),
+  |     ^^

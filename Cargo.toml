@@ -33,4 +33,5 @@ tracing-appender = "0.2"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
+missing_docs_in_private_items = "warn"
 undocumented_unsafe_blocks = "deny"

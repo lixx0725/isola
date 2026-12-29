@@ -15,20 +15,6 @@ pub enum SystemEvent {
     /// 用户手动触发。
     Manual,
 }
-/// 独立能力。组件声明可用入口，用户策略可以进一步限制。
-#[derive(Default, Clone, Copy, Debug)]
-pub struct Capabilities {
-    /// 悬停预览。
-    pub preview: bool,
-    /// 点击面板。
-    pub panel: bool,
-    /// 双击聚焦。
-    pub focus: bool,
-    /// 主动提醒。
-    pub notifications: bool,
-    /// 接收外部文件。
-    pub drop_files: bool,
-}
 /// 临时驻留按原因独立释放，收起面板不会结束业务任务。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {

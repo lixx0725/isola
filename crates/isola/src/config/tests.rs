@@ -6,7 +6,7 @@ use isola_components::time::Time;
 fn template_covers_registry() {
     let doc = TEMPLATE.parse::<toml::Table>().unwrap();
     assert_eq!(decode(TEMPLATE).unwrap(), Preferences::default());
-    for field in config::registry() {
+    for field in settings::registry() {
         let mut item = &toml::Value::Table(doc.clone());
         for part in field.key.split('.') {
             item = &item[part];

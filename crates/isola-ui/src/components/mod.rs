@@ -18,12 +18,41 @@ pub struct RenderContext<'a> {
     /// 已解析的显示样式。
     pub theme: &'a Theme,
 }
-/// 常驻展示能力。有此能力的组件才参与单行布局。
-pub trait Compact<P>: Component<P> {
+impl RenderContext<'_> {
+    /// 只借用本帧已有时刻，避免多个组件在跨秒时读到不同结果。
+    pub fn now(&self) -> &jiff::ZonedDateTime {
+        &self.frame.business.now
+    }
+    /// 使用业务时区。
+    pub fn time(&self) -> jiff::civil::Time {
+        self.now().time()
+    }
+    /// 与 time 使用相同的日期边界。
+    pub fn date(&self) -> jiff::civil::Date {
+        self.now().date()
+    }
+    /// 手动推进的业务时钟无需定时重绘。
+    pub fn ticking(&self) -> bool {
+        !self.frame.business.frozen
+    }
+}
+/// 一个实例仅注册一次，借用能力本身就是可用性声明。
+pub trait View<P>: Component<P> {
+    /// 没有常驻视图时不占据主岛宽度。
+    fn compact(&self) -> Option<&dyn Compact> {
+        None
+    }
+    /// 没有摘要时无需启动预览定时器。
+    fn preview(&self) -> Option<&dyn Preview> {
+        None
+    }
     /// 同一实例按需公开面板能力。未提供时不会拦截点击。
     fn panel(&self) -> Option<&dyn Panel> {
         None
     }
+}
+/// 仅常驻展示参与测量，详情和预览不要求实现它。
+pub trait Compact {
     /// 不含胶囊左右留白的内容宽度。
     fn measure(&self, window: &Window, theme: &Theme) -> f32;
     /// 自行构造紧凑内容，不修改外壳和其他组件。

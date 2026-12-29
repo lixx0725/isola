@@ -2484,15 +2484,19 @@ version = "0.0.1"
 dependencies = [
  "async-channel",
  "clap",
+ "garde",
  "gpui",
  "gpui_platform",
  "isola-components",
  "isola-core",
+ "isola-macros",
  "isola-platform",
+ "isola-runtime",
  "isola-ui",
  "jiff 1.1.1",
  "notify",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -2511,7 +2515,6 @@ dependencies = [
  "gpui",
  "isola-core",
  "isola-macros",
- "isola-runtime",
  "isola-ui",
  "jiff 1.1.1",
  "serde",
@@ -2522,7 +2525,10 @@ dependencies = [
 name = "isola-core"
 version = "0.0.1"
 dependencies = [
+ "isola-macros",
  "jiff 1.1.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2551,15 +2557,23 @@ name = "isola-runtime"
 version = "0.0.1"
 dependencies = [
  "isola-core",
+ "isola-macros",
  "jiff 1.1.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "isola-ui"
 version = "0.0.1"
 dependencies = [
+ "garde",
  "gpui",
  "isola-core",
+ "isola-macros",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 

@@ -44,7 +44,9 @@ pub(crate) fn dispatch(
 #[cfg(any(windows, test))]
 #[derive(Default)]
 pub(crate) struct Sources {
+    /// 真实时间基准与宿主首次显示时共享。
     pub(crate) real: isola_core::services::AppServices,
+    /// 上次接受的模拟快照，避免重复触发换源。
     frozen: Option<isola_core::services::time::MockClock>,
 }
 #[cfg(any(windows, test))]

@@ -89,6 +89,7 @@ impl MockProvider for TimeProvider {
     }
 }
 
+/// 冻结和查询均使用当前配置指定的时区。
 fn zone(session: &Session) -> Result<jiff::tz::TimeZone, Box<dyn std::error::Error>> {
     Ok(crate::config::load(&session.config)?
         .system

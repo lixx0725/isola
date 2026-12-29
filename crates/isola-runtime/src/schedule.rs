@@ -42,17 +42,26 @@ pub enum MissedPolicy {
 /// 支持按事件触发以及一种可替换的时间规则。
 #[derive(Default)]
 pub struct Plan {
+    /// 事件只触发分发，不重置周期基准。
     events: Vec<SystemEvent>,
+    /// 每个计划最多持有一条时间规则。
     rule: Rule,
     /// 恢复时的补发边界。默认最多执行一次。
     missed: MissedPolicy,
 }
 #[derive(Default)]
+/// 决定何时计算下一次到期时间，不保存业务执行结果。
 enum Rule {
     #[default]
+    /// 等待显式事件，不安排定时唤醒。
     Manual,
-    Delay(Duration, bool),
+    /// 自注册起经过指定时长后执行一次。
+    After(Duration),
+    /// 每次派发后从当前单调基准重新计时。
+    Every(Duration),
+    /// 绝对时刻，只分发一次。
     At(Timestamp),
+    /// 工作日等规则按当前业务时区计算。
     Calendar(Box<dyn Schedule>),
 }
 impl Plan {
@@ -68,12 +77,12 @@ impl Plan {
     }
     /// 固定间隔，以实际分发时间为新基准，错过多个周期只执行一次。
     pub fn every(mut self, value: Duration) -> Self {
-        self.rule = Rule::Delay(value, true);
+        self.rule = Rule::Every(value);
         self
     }
     /// 延迟一次。
     pub fn after(mut self, value: Duration) -> Self {
-        self.rule = Rule::Delay(value, false);
+        self.rule = Rule::After(value);
         self
     }
     /// 指定绝对时刻执行一次。
@@ -88,11 +97,15 @@ impl Plan {
     }
 }
 #[derive(Clone, Copy)]
+/// 设计约定：校时可能改变墙上时间，不能用它计算单调间隔。
 enum Deadline {
+    /// 从当前时间源起点累计的时长。
     Elapsed(Duration),
+    /// 日历规则解析出的绝对时刻。
     Wall(Timestamp),
 }
 impl Deadline {
+    /// 到期前返回零，用于恢复时判断宽限期。
     fn lateness(self, t: &TimeSnapshot) -> Duration {
         match self {
             Self::Elapsed(at) => t.elapsed.saturating_sub(at),
@@ -101,6 +114,7 @@ impl Deadline {
             }
         }
     }
+    /// 到期后返回零，方便取所有任务的最短等待时间。
     fn wait(self, t: &TimeSnapshot) -> Duration {
         match self {
             Self::Elapsed(d) => d.saturating_sub(t.elapsed),
@@ -115,19 +129,28 @@ impl Deadline {
 pub struct Ticket {
     /// 用于将结果路由回所属组件。
     pub key: Key,
+    /// 注册代次由调度器签发，外部不能自行构造。
     generation: u64,
 }
+/// 保留已完成单次任务的票据，直到结果提交后由宿主取消。
 struct Entry {
+    /// 异步结果回到主线程时的身份凭据。
     ticket: Ticket,
+    /// 当前有效计划。
     plan: Plan,
+    /// 空值表示没有定时触发，仍可能接收事件。
     due: Option<Deadline>,
+    /// 最近实际派发时刻，不包括错过后跳过的执行。
     last_run: Option<Timestamp>,
+    /// 最近一次已处理的日历到期点。
     last_scheduled: Option<Timestamp>,
 }
 /// 无线程的调度状态。小规模顺序扫描只在事件和到期时执行。
 #[derive(Default)]
 pub struct Scheduler {
+    /// 按注册顺序扫描，事件和到期合并处理。
     entries: Vec<Entry>,
+    /// 在调度器生存期内单调递增，取消后不会复用。
     generation: u64,
 }
 /// 非法间隔或策略未向未来推进。
@@ -139,9 +162,11 @@ pub enum InvalidPlan {
     NonFuture,
 }
 impl Entry {
+    /// 首次注册允许一次性规则，后续仅重新计算重复或自定义规则。
     fn next(&self, t: &TimeSnapshot, first: bool) -> Result<Option<Deadline>, InvalidPlan> {
         Ok(match &self.plan.rule {
-            Rule::Delay(delay, repeat) if first || *repeat => {
+            Rule::After(_) if !first => None,
+            Rule::After(delay) | Rule::Every(delay) => {
                 if delay.is_zero() {
                     return Err(InvalidPlan::Interval);
                 }
@@ -303,36 +328,35 @@ mod tests {
         q.release(key.0);
         assert!(!q.accepts(tickets[1]));
     }
-}
-
-#[test]
-fn skipped_alarm_never_replays() {
-    use isola_core::services::time::{Clock, MockClock};
-    let mut clock = MockClock::freeze("2027-01-01T07:59:50+00:00[UTC]".parse().unwrap());
-    let mut queue = Scheduler::default();
-    let key = Key(ComponentId("time.alarm"), "ring", 7);
-    let at = clock
-        .sample()
-        .now
-        .timestamp()
-        .checked_add(Duration::from_secs(10))
-        .unwrap();
-    queue
-        .register(
-            key,
-            Plan::default()
-                .at(at)
-                .missed(MissedPolicy::Within(Duration::from_secs(300))),
-            &clock.sample(),
-        )
-        .unwrap();
-    clock.advance(Duration::from_secs(311)).unwrap();
-    for event in [Some(SystemEvent::Resumed), None] {
-        queue.dispatch(
-            &clock.sample(),
-            event,
-            |_| panic!("stale alarm"),
-            |_, _| panic!(),
-        );
+    #[test]
+    fn skipped_alarm_never_replays() {
+        use isola_core::services::time::{Clock, MockClock};
+        let mut clock = MockClock::freeze("2027-01-01T07:59:50+00:00[UTC]".parse().unwrap());
+        let mut queue = Scheduler::default();
+        let key = Key(ComponentId("time.alarm"), "ring", 7);
+        let at = clock
+            .sample()
+            .now
+            .timestamp()
+            .checked_add(Duration::from_secs(10))
+            .unwrap();
+        queue
+            .register(
+                key,
+                Plan::default()
+                    .at(at)
+                    .missed(MissedPolicy::Within(Duration::from_secs(300))),
+                &clock.sample(),
+            )
+            .unwrap();
+        clock.advance(Duration::from_secs(311)).unwrap();
+        for event in [Some(SystemEvent::Resumed), None] {
+            queue.dispatch(
+                &clock.sample(),
+                event,
+                |_| panic!("stale alarm"),
+                |_, _| panic!(),
+            );
+        }
     }
 }

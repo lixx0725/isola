@@ -6,7 +6,6 @@ publish.workspace = true
 
 [dependencies]
 isola-core.workspace = true
-isola-runtime.workspace = true
 isola-macros.workspace = true
 serde.workspace = true
 serde_json.workspace = true

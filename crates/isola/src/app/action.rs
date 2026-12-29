@@ -1,9 +1,6 @@
 //! 用户意图在写锁内转成字段变更，调用者只在成功后更新界面。
 use crate::config;
-use isola_components::{
-    Preferences,
-    config::{Edit, Source},
-};
+use crate::settings::{Edit, Preferences, Source};
 use std::path::Path;
 
 /// 不依赖操作来源的应用指令。

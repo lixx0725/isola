@@ -1,8 +1,9 @@
 //! 只处理命令格式与输出。字段赋值、权限和业务校验由核心负责。
 mod editor;
+mod process;
+use crate::settings::{Edit, Source, resolve};
 use crate::{app::action::Action, config, mock};
 use clap::{Parser, Subcommand};
-use isola_components::config::{Edit, Source, resolve};
 use std::path::Path;
 
 /// 可选子命令，版本与清单一致。
@@ -16,6 +17,14 @@ struct Cli {
 /// 支持的外部操作。
 #[derive(Subcommand)]
 pub enum Command {
+    /// 启动后台实例，已运行时保持现状。
+    Start,
+    /// 请求当前会话的 Isola 正常退出。
+    Stop,
+    /// 等待旧实例退出，再启动当前可执行文件。
+    Restart,
+    /// 查询桌面实例状态，不唤起窗口。
+    Status,
     /// 读取或写入设置，省略键则列出所有公开设置。
     #[command(visible_alias = "cfg")]
     Config {
@@ -56,6 +65,7 @@ impl Command {
     /// 所有读取都基于有效快照，敏感信息不进入列表。
     pub fn run(self, path: &Path) -> Result<String, Box<dyn std::error::Error>> {
         match self {
+            Self::Start | Self::Stop | Self::Restart | Self::Status => Ok(process::run(self)?),
             Self::ConfigPath => Ok(path.display().to_string()),
             Self::Check => {
                 if !path.try_exists()? {
@@ -74,7 +84,7 @@ impl Command {
             } => {
                 let Some(key) = key else {
                     let p = config::load(path)?;
-                    return Ok(isola_components::config::registry()
+                    return Ok(crate::settings::registry()
                         .iter()
                         .filter(|f| f.cli && !f.sensitive)
                         .map(|f| format!("{} = {}", f.key, f.value(&p)))
@@ -138,6 +148,10 @@ mod tests {
             run(&["isola", "cfg", "notification.shake", "--info"])
                 .unwrap()
                 .contains("on <n>")
+        );
+        assert_eq!(
+            run(&["isola", "cfg", "notification.shake", "on"]).unwrap(),
+            r#"{"on":2}"#
         );
         assert_eq!(
             run(&["isola", "cfg", "notification.shake", "on", "4"]).unwrap(),

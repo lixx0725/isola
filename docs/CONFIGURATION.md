@@ -40,3 +40,9 @@ isola cfg tz --unset
 交互模式使用终端编号或选项名，空行取消。标准输入或错误输出重定向时拒绝交互。未启用 CLI 权限的字段不出现在列表中。枚举按 serde lowercase 外部标记保存。SettingValue 只生成无参和单个 usize 载荷的选项，复杂对象需要单独的编辑器。时长使用透明 Delay 新类型，序列化规范值为整数毫秒加 ms。编辑器入口的值和 TOML 回读必须等价。
 
 设置描述按规范键排序保存在单份 Vec 中。逗号分隔的 alias 只在入口匹配，冲突由注册检查和测试捕获。SettingId 由字段常量生成，例如 Time::MILLISECONDS，不能把任意外部字符串直接当作受信键。字段文档成为 --info 说明。新能力即使未装配，也必须在说明中标明当前生效范围。
+
+## P1.1.7 字段归属
+
+isola/src/settings/preferences.rs 是唯一根快照，isola/src/config/ 仅负责编解码、文件锁和事务。time/config.rs、isola-ui/src/config.rs、isola-runtime/src/config.rs、isola-core/src/services/config.rs 分别定义局部设置。时间组件只通过 AsRef<Time> 获得局部投影。配置持久化键保持不变。
+
+带 usize 的枚举项用 #[setting(min=1,max=5,default=2)] 声明参数，默认值超界时派生失败。isola cfg notification.shake on 会选用默认强度 2，on 4 显式设置。交互式输入空行仍然取消。范围帮助来自 SettingValue::OPTIONS 对应的派生常量。当前只开放小写无参选项和单 usize 参数，未实现任意复合表单。

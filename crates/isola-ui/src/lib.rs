@@ -3,6 +3,8 @@
 #[cfg(windows)]
 pub mod components;
 #[cfg(windows)]
+pub mod controls;
+#[cfg(windows)]
 mod island;
 #[cfg(any(test, windows))]
 mod layout;
@@ -10,3 +12,4 @@ mod layout;
 pub mod theme;
 #[cfg(windows)]
 pub use island::{HEIGHT, Island, PAD, WIDTH};
+pub mod config;

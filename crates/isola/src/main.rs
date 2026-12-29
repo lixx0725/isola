@@ -8,13 +8,18 @@ mod files;
 #[cfg(any(windows, test))]
 mod logging;
 mod mock;
+mod settings;
 
 use std::process::ExitCode;
 
 /// 只有显式传入命令才进入 CLI。无参数启动常驻窗口。
 fn main() -> ExitCode {
     #[cfg(windows)]
-    let interrupts = isola_platform::console_interrupts();
+    let interrupts = if std::env::var_os("ISOLA_BACKGROUND").is_some() {
+        Ok(None)
+    } else {
+        isola_platform::console_interrupts()
+    };
     let command = cli::parse();
     let Some(home) = std::env::home_dir() else {
         eprintln!("Home directory unavailable");
