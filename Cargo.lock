@@ -2515,6 +2515,7 @@ dependencies = [
  "gpui",
  "isola-core",
  "isola-macros",
+ "isola-runtime",
  "isola-ui",
  "jiff 1.1.1",
  "serde",

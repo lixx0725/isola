@@ -62,6 +62,13 @@ fn patch(doc: &mut DocumentMut, edit: &Edit) -> Result<(), Error> {
                 return Ok(());
             };
             let mut item = match value {
+                serde_json::Value::Array(values) => {
+                    let mut list = toml_edit::Array::new();
+                    for value in values {
+                        list.push(value.as_str().ok_or(Error::Format)?);
+                    }
+                    toml_edit::value(list)
+                }
                 serde_json::Value::Bool(v) => toml_edit::value(*v),
                 serde_json::Value::String(s) => toml_edit::value(s.as_str()),
                 serde_json::Value::Object(map) if map.len() == 1 => {

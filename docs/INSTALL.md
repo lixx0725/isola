@@ -31,7 +31,7 @@ cargo install --git https://github.com/lixx0725/isola.git --branch main --locked
 | isola restart | 先正常停止，再执行当前路径对应的版本。停止超时不会重复启动 |
 | isola config-path | 打印配置路径。进程控制不依赖配置有效性 |
 
-Windows GUI 程序在交互式 PowerShell 里可能先返回提示符。需要严格依次执行时用下面的等待写法。后台启动不会继承命令管道，也不依赖终端保持打开。正常情况下可直接从托盘退出。
+P1.2 使用控制台子系统。短命令不再附加终端或安装退出回调。start 在独立进程组启动脱离控制台的子进程，等待 Ready 后结束。直接调用 isola start，避免用等待整个后代进程树的启动封装。资源管理器双击时可能短暂出现控制台。下例只对 stop 显式等待。后台启动不会继承命令管道，也不依赖终端保持打开。正常情况下可直接从托盘退出。
 
 ```powershell
 $exe = (Get-Command isola -CommandType Application).Source

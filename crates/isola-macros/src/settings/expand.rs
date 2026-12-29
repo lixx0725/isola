@@ -50,10 +50,6 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
 
             no_ui,
         } = opts;
-        if group {
-            groups.push(quote! {<#ty>::collect_settings(out,move |root| &get(root).#field, move |root| &mut get_mut(root).#field);});
-            continue;
-        }
         let description = f
             .attrs
             .iter()
@@ -70,6 +66,10 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
             })
             .collect::<Vec<_>>()
             .join(" ");
+        if group {
+            groups.push(quote! {{let start=out.len(); <#ty>::collect_settings(out,move |root| &get(root).#field, move |root| &mut get_mut(root).#field); for item in &mut out[start..]{ item.groups.insert(0,#description); } }});
+            continue;
+        }
         let id = quote::format_ident!("{}", field.to_string().to_uppercase());
         let ui = !internal && !no_ui;
         let key = if prefix.is_empty() {
@@ -85,7 +85,7 @@ pub(crate) fn expand(input: DeriveInput) -> Result<Tokens> {
             .collect();
         entries.push(quote!{
             isola_core::settings::Setting {
-                id:Self::#id, key:#key,aliases:&[#(#aliases),*],description:#description,title:#title,editor:#editor,
+                groups:Vec::new(),id:Self::#id, key:#key,aliases:&[#(#aliases),*],description:#description,title:#title,editor:#editor,
                 sensitive:#sensitive,cli:#cli,ui:#ui,quick:#quick,internal:#internal,
                 read:Box::new(move |p|serde_json::to_value(&get(p).#field).expect("serializable preference")),
                 changed:Box::new(move |a,b|get(a).#field!=get(b).#field),

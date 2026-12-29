@@ -1,62 +1,91 @@
-//! 时间详情。数字、日期、刻度严格来自同一次采样，不为面板另设定时器。
-use super::TimeComponent;
+//! 页面由时间组件装配。窗口负责外层定位、裁剪和收起。
+use super::{Tab, TimeComponent};
+use crate::time::features::clock;
 use gpui::{AnyElement, div, prelude::*, px, rgb};
-use isola_ui::components::{Panel, RenderContext};
-use isola_ui::{controls::Switch, theme::TextStyleExt};
-
+use isola_ui::components::{Compact, Panel, RenderContext};
 impl Panel for TimeComponent {
+    fn panel_refresh(&self, cx: &RenderContext<'_>) -> isola_core::component::Refresh {
+        use isola_core::component::Refresh;
+        if cx.animate
+            && self
+                .transition
+                .get()
+                .is_some_and(|t| cx.frame.ui_now.saturating_duration_since(t).as_millis() < 180)
+        {
+            Refresh::Frame
+        // 即使常驻读数单独聚焦，倒计时页仍需按自己的秒边界刷新。
+        } else if self.selected.get() == Tab::Timer {
+            self.timer.refresh(cx)
+        } else {
+            Refresh::Idle
+        }
+    }
     fn render_panel(&self, cx: &RenderContext<'_>) -> AnyElement {
-        let now = cx.now();
-        let precise = self.readout.milliseconds;
-        let toggle = self.toggle.clone();
-        let switch = Switch::new("milliseconds", "显示毫秒", precise).render(move || toggle());
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .caption(cx.theme)
-            .child(now.strftime("%m月%d日  %a").to_string())
-            .child(switch);
-        let ticks = div()
-            .w(px(244.))
-            .h(px(16.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .children((0..60).map(|n| {
-                let current = i32::from(now.second());
-                div()
-                    .w(px(1.))
-                    .h(px(if n == current {
-                        14.
-                    } else if n % 5 == 0 {
-                        10.
-                    } else {
-                        5.
-                    }))
-                    .bg(rgb(if n <= current {
-                        cx.theme.accent
-                    } else {
-                        0x46464b
-                    }))
-            }));
+        let page = self.selected.get();
+        let fade = if cx.animate {
+            self.transition.get().map_or(1., |t| {
+                let p = (cx.frame.ui_now.saturating_duration_since(t).as_secs_f32() / 0.18).min(1.);
+                1. - (1. - p).powi(3)
+            })
+        } else {
+            1.
+        };
+        let body = match page {
+            Tab::Clock => clock::render(self.readout, self.toggle.clone(), cx),
+            Tab::Timer => self.timer.render_panel(cx),
+        };
+        let tabs = self.pages.len() > 1 && self.pages.contains(&page);
         div()
-            .w(px(320.))
-            .h(px(202.))
-            .rounded(px(22.))
-            .bg(rgb(cx.theme.surface))
-            .px(px(19.))
-            .pt(px(17.))
-            .child(header)
-            .child(
-                div()
-                    .mt(px(22.))
-                    .flex()
-                    .justify_center()
-                    .headline(if precise { 34. } else { 46. })
-                    .child(self.readout.readout(now.time())),
-            )
-            .child(div().mt(px(20.)).flex().justify_center().child(ticks))
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(div().h(px(158.)).opacity(fade).child(body))
+            .when(tabs, |d| {
+                d.child(isola_ui::controls::tabs(self.pages.iter().enumerate().map(
+                    |(index, tab)| {
+                        let selected = self.selected.clone();
+                        let transition = self.transition.clone();
+                        let tab = *tab;
+                        let label = match tab {
+                            Tab::Clock => "时钟",
+                            Tab::Timer => "倒计时",
+                        };
+                        div()
+                            .id(("tab", index))
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .text_color(rgb(if tab == page {
+                                cx.theme.foreground
+                            } else {
+                                cx.theme.secondary
+                            }))
+                            .hover(|s| s.text_color(rgb(0xffffff)))
+                            .child(label)
+                            .when(tab == page, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .w(px(20.))
+                                        .h(px(1.5))
+                                        .bg(rgb(0xffffff)),
+                                )
+                            })
+                            .on_click(move |_, w, _| {
+                                if selected.replace(tab) != tab {
+                                    transition.set(Some(std::time::Instant::now()));
+                                }
+                                w.refresh();
+                            })
+                    },
+                )))
+            })
             .into_any_element()
     }
 }

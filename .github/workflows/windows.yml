@@ -35,3 +35,9 @@ jobs:
             $proc = Start-Process -FilePath $exe -ArgumentList $arg -NoNewWindow -Wait -PassThru
             if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
           }
+          $rootGroups = & $exe cfg
+          if ($LASTEXITCODE -ne 0 -or !($rootGroups -match '^time ')) { throw "Missing time group" }
+          $timeGroup = & $exe cfg time
+          if ($LASTEXITCODE -ne 0 -or !($timeGroup -match '^time.timer ')) { throw "Missing timer group" }
+          $raw = & $exe cfg time.ms --raw
+          if ($LASTEXITCODE -ne 0 -or $raw -ne 'false') { throw "Invalid raw precision" }

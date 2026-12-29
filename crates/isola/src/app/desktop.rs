@@ -68,13 +68,24 @@ pub fn run(
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let initial = monitor.initial.clone();
         let controls = monitor.commands.clone();
+        let timer = Rc::new(std::cell::Cell::new(
+            isola_components::time::features::timer::State::Idle,
+        ));
+        let state = timer.clone();
+        let commands = controls.clone();
         let result = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 Island::new(
                     prefs,
-                    isola_components::register_components(move || {
-                        let _ = controls.send(Signal::Toggle);
-                    }),
+                    isola_components::register_components(
+                        move || {
+                            let _ = controls.send(Signal::Toggle);
+                        },
+                        state,
+                        move |action, frozen| {
+                            let _ = commands.send(Signal::Timer(action, frozen));
+                        },
+                    ),
                     initial,
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|h| {
@@ -107,10 +118,28 @@ pub fn run(
             cx.spawn(async move |cx| {
                 while let Ok(event) = updates.recv().await {
                     let p = match event {
-                        Event::Preferences(p) => p,
+                        Event::Preferences(p) => *p,
+                        Event::Timer(update) => {
+                            if handle
+                                .update(cx, |view, window, cx| {
+                                    timer.set(update.state);
+                                    let strength = match update.motion {
+                                        isola_runtime::notice::Motion::Shake(n) => n,
+                                        _ => 0,
+                                    };
+                                    view.content_changed(strength, window, cx)
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
                         Event::Services(services) => {
                             if handle
-                                .update(cx, |view, _, cx| view.set_services(services, cx))
+                                .update(cx, |view, window, cx| {
+                                    view.set_services(services, window, cx)
+                                })
                                 .is_err()
                             {
                                 break;

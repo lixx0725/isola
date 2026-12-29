@@ -1,6 +1,6 @@
-# P1.1.7 工程导览
+# P1.2 工程导览
 
-时钟服务始终独立于时间组件。窗口按 View 按需借用 Compact、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
+时钟服务始终独立于时间组件。时钟与倒计时分工见 [TIME.md](TIME.md)。窗口按 View 按需借用 Compact、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
 
 | 位置 | 责任 |
 |---|---|
@@ -24,14 +24,14 @@
 
 1. desktop 装配真实时钟与窗口。宿主将 register_components 的结果传给 Island::new。ComponentRegistry 保存每个组件一次，拒绝重复或空身份。当前只注册 time。
 2. reconcile 对比已激活状态与 descriptor.enabled。首次启用调用 activate，持续启用调用 update，停用调用 deactivate。销毁时逆序释放剩余活动项。ComponentContext 仅借用已校验配置和共享服务。托盘显隐不改变启用状态。
-3. rebuild 从活动实例中筛选提供 Compact 的组件，按顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
-4. 每帧只采样一次。RenderContext 借用 FrameSnapshot 和 Theme。组件构建内部元素并返回 Refresh。外壳只组合容器，取最早唤醒，最多持有一个定时任务。隐藏、禁用、换源会撤销旧任务。只读 UI 时刻始终使用 Instant。
+3. rebuild 从活动实例中提取可选 Compact 和连续的 accessory 附属项，按顺序调用 measure，Row 计算完整前缀和宽度。空行不留边距。超出原生宽度时后续项暂不展示，Launcher 在 P3 接入。UI 负责维护原生裁剪缓存。
+4. 每帧只采样一次。RenderContext 借用 FrameSnapshot 和 Theme。组件构建内部元素并返回 Refresh。外壳只组合容器，取最早唤醒，合并可见读数的下一次刷新，另有独立可撤销的悬停延迟。隐藏、禁用、换源会撤销旧任务。只读 UI 时刻始终使用 Instant。
 
 ## 写入与事件路径
 
 CLI resolve → Action::Apply → config::commit。托盘 Precision → Signal::Toggle → Action::ToggleMilliseconds → 同一 commit。旁路锁内读最新快照，校验候选，toml_edit 修改目标字段，回读比较后原子替换。Windows 命名事件唤醒配置线程。手动保存由 notify 监听父目录，150ms 防抖。重复快照不下发，错误保留最后有效状态。Event::Preferences 到 UI 后统一刷新托盘和组件。Source::Settings 已有测试，但尚无设置窗口。
 
-独立的模拟通路为 CLI → MockProvider → Session → 命名 Reload → Sources → Event::Services → set_services。快照保存完整起点与累计推进量，合并通知不会丢步。恢复复用原始真实时钟。elapsed 只在同一时间源内可比较。未来计时任务必须区分时间线，不能把模拟任务写回真实数据。
+独立的模拟通路为 CLI → MockProvider → Session → 命名 Reload → Sources → Event::Services → set_services。快照保存完整起点与累计推进量，合并通知不会丢步。恢复复用原始真实时钟。elapsed 只在同一时间源内可比较。当前倒计时和未来计时任务必须区分时间线，不能把模拟任务写回真实数据。
 
 ## 资源回收
 

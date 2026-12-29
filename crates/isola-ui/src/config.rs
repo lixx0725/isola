@@ -120,3 +120,18 @@ mod interval {
             .then_some(v)
     }
 }
+
+/// 聚焦只影响展示范围，不变更组件生命周期。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Settings)]
+#[settings(path = "focus")]
+#[serde(default, deny_unknown_fields)]
+pub struct Focus {
+    /// 双击支持聚焦的岛内读数可进入或退出聚焦。
+    #[setting(cli,title="双击聚焦",editor=Editor::Toggle)]
+    pub enabled: bool,
+}
+impl Default for Focus {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}

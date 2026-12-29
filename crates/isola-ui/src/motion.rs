@@ -1,0 +1,68 @@
+//! 按真实时间采样。反向时从当前值开始，绝不按帧计数。
+use std::time::Instant;
+/// 单一逻辑量的缓动，调用者决定何时停止帧请求。
+pub(crate) struct Tween {
+    /// 本段起点。
+    from: f32,
+    /// 最终值。
+    to: f32,
+    /// 不受模拟时间影响的开始时刻。
+    start: Instant,
+    /// 本段时长，零表示立即完成。
+    ms: f32,
+}
+impl Tween {
+    /// 初始值不触发动画。
+    pub fn new(value: f32) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: Instant::now(),
+            ms: 0.,
+        }
+    }
+    /// 返回当前值和是否仍需下一帧。
+    pub fn sample(&self, now: Instant) -> (f32, bool) {
+        if self.ms == 0. {
+            return (self.to, false);
+        }
+        let p = (now.saturating_duration_since(self.start).as_secs_f32() * 1000. / self.ms).min(1.);
+        (self.to + (self.from - self.to) * (1. - p).powi(3), p < 1.)
+    }
+    /// 同目标不重启动画。全局关闭时立即贴合终点。
+    pub fn target(&mut self, value: f32, ms: f32, now: Instant) {
+        if self.to != value || ms == 0. {
+            self.from = self.sample(now).0;
+            self.start = now;
+            self.ms = ms;
+            self.to = value;
+        }
+    }
+}
+/// 整岛在 420ms 内衰减归位，背景和文字共用偏移，面板保持静止。
+pub(crate) fn shake(start: Instant, now: Instant, strength: u8) -> (f32, bool) {
+    let p = now.saturating_duration_since(start).as_secs_f32() / 0.42;
+    if p >= 1. {
+        return (0., false);
+    }
+    (
+        (p * std::f32::consts::TAU * 3.).sin() * (1. - p).powi(2) * f32::from(strength) * 1.5,
+        true,
+    )
+}
+#[test]
+fn reversed_without_jump() {
+    use std::time::Duration;
+    let start = Instant::now();
+    let mut a = Tween::new(0.);
+    a.target(1., 180., start);
+    let now = start + Duration::from_millis(65);
+    let before = a.sample(now);
+    a.target(0., 150., now);
+    assert_eq!(a.sample(now), before);
+    assert_eq!(a.sample(now + Duration::from_secs(1)), (0., false));
+    assert_eq!(
+        shake(start, start + Duration::from_millis(500), 3),
+        (0., false)
+    );
+}

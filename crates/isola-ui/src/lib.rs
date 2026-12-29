@@ -13,3 +13,6 @@ pub mod theme;
 #[cfg(windows)]
 pub use island::{HEIGHT, Island, PAD, WIDTH};
 pub mod config;
+
+#[cfg(any(windows, test))]
+mod motion;

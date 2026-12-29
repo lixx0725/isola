@@ -35,7 +35,7 @@ pub fn resolve(key: &str) -> Option<&'static Setting> {
 }
 /// TOML 和交互式编辑共用业务校验。
 pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
-    let mut errors = Vec::new();
+    let mut errors = p.time.issues();
     if p.system.time.zone().is_err() {
         errors.push(Issue {
             id: isola_core::services::config::ClockConfig::TIMEZONE,

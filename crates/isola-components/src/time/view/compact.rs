@@ -7,6 +7,9 @@ use isola_ui::{
     theme::Theme,
 };
 impl Compact for TimeComponent {
+    fn focus_color(&self) -> Option<u32> {
+        Some(0x87878e)
+    }
     /// 测量十种数字，兼容比例字体；仅在字体或格式变化时运行。
     fn measure(&self, window: &Window, theme: &Theme) -> f32 {
         let precise = self.readout.milliseconds;

@@ -1,4 +1,4 @@
-//! 单线程串行化磁盘通知和托盘命令。文件监听回调不读盘。
+//! 单线程串行化到期、磁盘通知和托盘命令。文件监听回调不读盘。
 use crate::settings::Preferences;
 use crate::{app::action::Action, config, mock::session::Session};
 use isola_core::services::AppServices;
@@ -13,13 +13,17 @@ use std::{
 
 /// 后台只发布已验证的快照，UI 不读取文件。
 pub(crate) enum Event {
+    /// 动作或到期改变了可见快照。
+    Timer(super::countdown::Update),
     /// 设置事务成功或用户保存了有效文件。
-    Preferences(Preferences),
+    Preferences(Box<Preferences>),
     /// 完整服务快照，接收方无需区分数据来源。
     Services(AppServices),
 }
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
+    /// 第二项标记输入来自冻结时间线。
+    Timer(isola_components::time::features::timer::Action, bool),
     /// 编辑器可能连续写入多次。
     Changed,
     /// CLI 已完成提交。
@@ -82,7 +86,7 @@ pub(crate) fn start(
         .clone()
         .with_zone(last.system.time.zone().ok().flatten());
     let worker = thread::Builder::new()
-        .name("isola-config".into())
+        .name("isola-runtime".into())
         .spawn(move || {
             let active_session = owner;
 
@@ -90,22 +94,47 @@ pub(crate) fn start(
             if watcher.is_none() {
                 tracing::warn!(target:"config","File watcher unavailable");
             }
-            let mut dirty = true;
+            let mut dirty = Some(std::time::Instant::now());
+            let mut timer = super::countdown::Countdown::default();
             loop {
-                let signal = if dirty {
-                    rx.recv_timeout(Duration::from_millis(150))
-                        .unwrap_or(Signal::Reload)
-                } else if let Ok(signal) = rx.recv() {
-                    signal
+                let now = std::time::Instant::now();
+                let real = sources.real.time();
+                let active = sources.current().time();
+                let (update, wait) = timer.poll(&last, &real, &active, now);
+                if let Some(update) = update
+                    && out.send_blocking(Event::Timer(update)).is_err()
+                {
+                    break;
+                }
+                // 设计约定：防抖和到期共用等待点。计时唤醒不能触发无关的磁盘读取。
+                let signal = if dirty.is_some_and(|deadline| deadline <= now) {
+                    Signal::Reload
+                } else if let Some(timeout) = wait
+                    .into_iter()
+                    .chain(dirty.map(|d| d.saturating_duration_since(now)))
+                    .min()
+                {
+                    match rx.recv_timeout(timeout) {
+                        Ok(s) => s,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(_) => break,
+                    }
+                } else if let Ok(s) = rx.recv() {
+                    s
                 } else {
                     break;
                 };
                 let result = match signal {
                     Signal::Changed => {
-                        dirty = true;
+                        dirty = Some(std::time::Instant::now() + Duration::from_millis(150));
                         continue;
                     }
                     Signal::Stop => break,
+                    Signal::Timer(action, frozen) => {
+                        let t = sources.current().time();
+                        timer.apply(action, frozen, &t, &last);
+                        continue;
+                    }
                     Signal::Reload => {
                         if active_session.is_some() {
                             match sources.reload(&session) {
@@ -128,7 +157,7 @@ pub(crate) fn start(
                     }
                     Signal::Toggle => Action::ToggleMilliseconds.dispatch(&path),
                 };
-                dirty = false;
+                dirty = None;
                 match result {
                     Ok(next) if next != last => {
                         if next.system != last.system
@@ -143,7 +172,10 @@ pub(crate) fn start(
                             break;
                         }
                         last = next.clone();
-                        if out.send_blocking(Event::Preferences(next)).is_err() {
+                        if out
+                            .send_blocking(Event::Preferences(Box::new(next)))
+                            .is_err()
+                        {
                             break;
                         }
                         tracing::info!(target:"config","Preferences updated");

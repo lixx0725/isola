@@ -15,13 +15,25 @@ pub struct Identity {
     pub instance: u64,
 }
 /// 来源等级。枚举顺序决定抢占优先级。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    isola_macros::SettingValue,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Level {
     /// 仅更新组件状态。
     Silent,
     /// 普通视觉提醒。
     Normal,
-    /// 允许整岛反馈。
+    /// 同时到达时优先展示。
     Important,
 }
 /// 与模板和业务来源解耦的展示阶段。
@@ -113,9 +125,9 @@ impl<T> Center<T> {
         {
             return Motion::None;
         }
-        let active = item.stage == Stage::Active;
+        let active = matches!(item.stage, Stage::Active | Stage::Completed);
         self.0.push((policy.level, item));
-        if active && !repeated && policy.level == Level::Important {
+        if active && !repeated {
             policy.motion(env)
         } else {
             Motion::None

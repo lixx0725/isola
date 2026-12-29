@@ -3,6 +3,25 @@
 enabled = true
 # 默认显示 HH:mm:ss。开启后以可见帧刷新三位毫秒。
 milliseconds = false
+# 只控制页签顺序和可见性，禁用功能请修改各自的 enabled。
+tabs = ["clock", "timer"]
+
+[time.clock]
+enabled = true
+
+[time.timer]
+enabled = true
+default = "10m"
+presets = ["5m", "10m", "15m", "25m", "30m", "1h"]
+
+[time.timer.notification]
+enabled = true
+level = "normal"
+duration = "5s"
+shake = { on = 2 }
+
+[focus]
+enabled = true
 
 [appearance.font]
 # 本地字体，不随程序分发。

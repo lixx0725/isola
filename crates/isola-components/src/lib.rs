@@ -11,10 +11,14 @@ use isola_ui::components::View;
 /// 静态注册，重复身份属于开发阶段错误。
 pub fn register_components<P: AsRef<time::Time> + 'static>(
     toggle: impl Fn() + 'static,
+    state: std::rc::Rc<std::cell::Cell<time::features::timer::State>>,
+    send: impl Fn(time::features::timer::Action, bool) + 'static,
 ) -> ComponentRegistry<P, dyn View<P>> {
     let mut registry: ComponentRegistry<P, dyn View<P>> = ComponentRegistry::default();
     registry
-        .register(Box::new(time::view::TimeComponent::new(toggle)))
+        .register(Box::new(time::view::TimeComponent::new(
+            toggle, state, send,
+        )))
         .expect("unique time component");
     registry
 }

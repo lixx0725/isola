@@ -29,6 +29,7 @@ pub(super) fn help(field: &Setting) -> String {
         Editor::Toggle => output.push_str("\ntrue / false"),
         Editor::Duration => output.push_str("\n1ms .. 60s"),
         Editor::Text => {}
+        Editor::List => output.push_str("\n空格分隔，使用 [] 清空"),
     }
     output
 }
@@ -70,6 +71,12 @@ pub(super) fn interactive(field: &Setting) -> Result<Vec<String>, Box<dyn std::e
 /// 解析参数形状，完整范围校验留给配置事务。
 pub(super) fn parse(editor: Editor, args: &[String]) -> Result<Value, &'static str> {
     match (editor, args) {
+        (Editor::List, [v]) if v == "[]" => Ok(json!([])),
+        (Editor::List, _) => Ok(json!(
+            args.iter()
+                .flat_map(|s| s.split_whitespace())
+                .collect::<Vec<_>>()
+        )),
         (Editor::Toggle, [v]) => v
             .parse::<bool>()
             .map(Value::Bool)

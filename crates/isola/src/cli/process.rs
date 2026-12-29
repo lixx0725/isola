@@ -76,10 +76,10 @@ fn start() -> io::Result<String> {
     let mut child = if isola_platform::running()? {
         None
     } else {
-        // CREATE_NO_WINDOW 也适用于调试构建。发布版通过子进程环境标记跳过 AttachConsole。
+        // DETACHED_PROCESS 与 CREATE_NEW_PROCESS_GROUP 隔离后台进程的终端与中断。
         Some(
             std::process::Command::new(std::env::current_exe()?)
-                .creation_flags(0x08000000)
+                .creation_flags(0x00000008 | 0x00000200)
                 .env("ISOLA_BACKGROUND", "1")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

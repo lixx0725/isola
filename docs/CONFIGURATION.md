@@ -6,16 +6,26 @@
 |---|---|---|---|
 | time.enabled | 无 | true | 布尔值，CLI、未来设置页。false 释放时间刷新，托盘保留 |
 | time.milliseconds | time.ms | false | 布尔值，CLI、托盘、未来设置页。秒始终显示 |
+| time.tabs | 无 | ["clock","timer"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
+| time.clock.enabled | 无 | true | 独立开关，关闭后仍可切换毫秒 |
+| time.timer.enabled | 无 | true | 关闭同时释放任务和临时读数 |
+| time.timer.default | 无 | 10m | 1 至 359999 整秒 |
+| time.timer.presets | 无 | 5m、10m、15m、25m、30m、1h | 最多六项，按秒去重 |
+| time.timer.notification.enabled | 无 | true | 还需全局开启 |
+| time.timer.notification.level | 无 | normal | silent、normal、important |
+| time.timer.notification.duration | 无 | 5s | 1 至 60 整秒，按真实时间过期 |
+| time.timer.notification.shake | 无 | { on = 2 } | off 或 1 到 5，取全局上限 |
+| focus.enabled | 无 | true | 双击聚焦 |
 | appearance.font.family | font.family | Maple Mono NF CN | 1 到 96 个字符，不全为空白且不含控制符。CLI、未来设置页 |
 | system.time.timezone | tz | system | system 或有效 IANA 时区名。切换时区保持绝对时间点 |
 | motion.mode | 无 | system | system、full、reduced、off。已供提醒策略读取 |
 | notification.enabled | 无 | true | 全局静默通知权限 |
 | notification.shake | 无 | { on = 2 } | "off" 或 { on = 1 } 至 { on = 5 } |
-| preview.enabled | 无 | true | 供未来摘要使用 |
+| preview.enabled | 无 | true | 倒计时摘要 |
 | preview.delay | 无 | 260ms | 正时长，1ms 至 60s，毫秒精度 |
 | preview.dismiss_delay | 无 | 180ms | 同上 |
 
-isola config 与 isola cfg 等价。省略参数列出公开项，只给键则读取，附带值写入，--unset 删除显式值并恢复默认。布尔值采用 true 或 false。只读查询不会创建文件。check 校验实际文件，文件不存在时报错。mock time HH:mm:ss 为独立样例。实时 freeze、advance、resume 切换业务时钟并沿用当前精度，无需改动 config.toml。
+isola config 与 isola cfg 等价。省略参数列出顶级组，给分组只显示直接子项，给叶键显示规范键、值和说明。--raw 只输出单一叶值的 JSON，附带值写入，--unset 删除显式值并恢复默认。布尔值采用 true 或 false。只读查询不会创建文件。check 校验实际文件，文件不存在时报错。mock time HH:mm:ss 为独立样例。实时 freeze、advance、resume 切换业务时钟并沿用当前精度，无需改动 config.toml。
 
 外部文件允许省略字段。空文件、类型错误、未知字段和非法值不覆盖有效运行状态。编辑时使用模板中的分节表，避免内联表，当前写入器只增量修改标准表。锁等待约 500ms 后报错。无文件时首次启动或写入创建模板。外部删除后监听器会重建默认模板。损坏时可先备份原文件再修复。当前尚无自动合并设置窗口草稿或 keymap.toml。
 
@@ -28,6 +38,13 @@ isola config 与 isola cfg 等价。省略参数列出公开项，只给键则�
 ## 开发者示例
 
 ```powershell
+isola cfg
+isola cfg time
+isola cfg time.ms
+isola cfg time.ms --raw
+isola cfg time.tabs timer clock
+isola cfg time.timer.presets 30s 1m 5m
+isola cfg time.timer.notification.shake off
 isola cfg notification.shake --info
 isola cfg notification.shake on 4
 isola cfg notification.shake off
@@ -37,11 +54,11 @@ isola cfg tz Asia/Shanghai
 isola cfg tz --unset
 ```
 
-交互模式使用终端编号或选项名，空行取消。标准输入或错误输出重定向时拒绝交互。未启用 CLI 权限的字段不出现在列表中。枚举按 serde lowercase 外部标记保存。SettingValue 只生成无参和单个 usize 载荷的选项，复杂对象需要单独的编辑器。时长使用透明 Delay 新类型，序列化规范值为整数毫秒加 ms。编辑器入口的值和 TOML 回读必须等价。
+交互模式使用终端编号或选项名，空行取消。标准输入或错误输出重定向时拒绝交互。未启用 CLI 权限的字段不出现在列表中。枚举按 serde lowercase 外部标记保存。SettingValue 只生成无参和单个 usize 载荷的选项，复杂对象需要单独的编辑器。列表以空格分隔，用 "[]" 清空。倒计时偏好使用整秒文本，预览时长使用透明 Delay 新类型，序列化规范值为整数毫秒加 ms。编辑器入口的值和 TOML 回读必须等价。
 
 设置描述按规范键排序保存在单份 Vec 中。逗号分隔的 alias 只在入口匹配，冲突由注册检查和测试捕获。SettingId 由字段常量生成，例如 Time::MILLISECONDS，不能把任意外部字符串直接当作受信键。字段文档成为 --info 说明。新能力即使未装配，也必须在说明中标明当前生效范围。
 
-## P1.1.7 字段归属
+## 字段归属
 
 isola/src/settings/preferences.rs 是唯一根快照，isola/src/config/ 仅负责编解码、文件锁和事务。time/config.rs、isola-ui/src/config.rs、isola-runtime/src/config.rs、isola-core/src/services/config.rs 分别定义局部设置。时间组件只通过 AsRef<Time> 获得局部投影。配置持久化键保持不变。
 

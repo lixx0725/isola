@@ -1,6 +1,6 @@
 //! 命令行与 Windows 桌面入口。
 #![forbid(unsafe_code)]
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// 设计约定：保留控制台子系统，让 PowerShell 等待短命令并正确回收管道。
 mod app;
 mod cli;
 mod config;
@@ -14,12 +14,6 @@ use std::process::ExitCode;
 
 /// 只有显式传入命令才进入 CLI。无参数启动常驻窗口。
 fn main() -> ExitCode {
-    #[cfg(windows)]
-    let interrupts = if std::env::var_os("ISOLA_BACKGROUND").is_some() {
-        Ok(None)
-    } else {
-        isola_platform::console_interrupts()
-    };
     let command = cli::parse();
     let Some(home) = std::env::home_dir() else {
         eprintln!("Home directory unavailable");
@@ -41,6 +35,12 @@ fn main() -> ExitCode {
     }
     #[cfg(windows)]
     {
+        #[cfg(windows)]
+        let interrupts = if std::env::var_os("ISOLA_BACKGROUND").is_some() {
+            Ok(None)
+        } else {
+            isola_platform::console_interrupts()
+        };
         let _guard = logging::init(&root.join("logs"));
         match app::desktop::run(path, interrupts) {
             Ok(()) => ExitCode::SUCCESS,

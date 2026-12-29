@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    /// 聚焦交互。
+    #[setting(group)]
+    #[garde(skip)]
+    pub focus: isola_ui::config::Focus,
     /// 系统服务。
     #[setting(group)]
     #[garde(skip)]
@@ -50,15 +54,30 @@ impl AsRef<Time> for Preferences {
 }
 #[cfg(windows)]
 impl isola_ui::components::Appearance for Preferences {
+    fn preview_options(&self) -> &Preview {
+        &self.preview
+    }
+    fn focus_enabled(&self) -> bool {
+        self.focus.enabled
+    }
+    fn animations(&self) -> bool {
+        match self.motion.mode {
+            MotionMode::System => isola_platform::animations_enabled(),
+            MotionMode::Full => true,
+            _ => false,
+        }
+    }
     fn family(&self) -> &str {
         &self.appearance.font.family
     }
 }
+#[cfg(any(windows, test))]
 use isola_runtime::config::Shake;
+#[cfg(any(windows, test))]
 use isola_ui::config::MotionMode;
 impl Preferences {
     /// 来源先选择等级，全局开关和减少动态效果始终具有最终约束权。
-    #[cfg_attr(not(test), expect(dead_code, reason = "通知容器将在倒计时接入"))]
+    #[cfg(any(windows, test))]
     pub fn notice_policy(
         &self,
         level: isola_runtime::notice::Level,

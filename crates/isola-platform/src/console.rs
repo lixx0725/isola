@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::System::Console::CTRL_C_EVENT;
 #[cfg(windows)]
 use windows_sys::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AttachConsole, GetConsoleCP, SetConsoleCtrlHandler,
+    FreeConsole, GetConsoleCP, GetConsoleProcessList, SetConsoleCtrlHandler,
 };
 
 /// 进程只有一个事件循环。容量为一，重复中断合并为同一次退出。
@@ -28,12 +28,20 @@ extern "system" fn handle_interrupt(event: u32) -> i32 {
     ))
 }
 
-/// 启动时调用一次。发布版尝试加入父进程的控制台，双击启动不创建新控制台。
-/// 已有控制台的调试版直接注册。返回 None 表示当前没有控制台。
+/// 启动时调用一次。双击启动时尽早释放独占控制台。
+/// 已有终端的前台实例直接注册。返回 None 表示当前没有控制台。
 #[cfg(windows)]
 pub fn console_interrupts() -> io::Result<Option<Receiver<()>>> {
-    // SAFETY: 仅查询当前进程或附加父进程的控制台，不持有外部指针。
-    if unsafe { GetConsoleCP() == 0 && AttachConsole(ATTACH_PARENT_PROCESS) == 0 } {
+    // SAFETY: 缓冲区容纳一个 PID，返回值为控制台进程总数。
+    if unsafe { GetConsoleCP() == 0 } {
+        return Ok(None);
+    }
+    // SAFETY: 仅释放本进程独占的控制台，保留终端中的 Ctrl+C。
+    if unsafe { GetConsoleProcessList(&mut 0, 1) == 1 } {
+        // SAFETY: 尚未注册控制回调，不持有控制台句柄。
+        unsafe {
+            FreeConsole();
+        }
         return Ok(None);
     }
     let (sender, receiver) = async_channel::bounded(1);

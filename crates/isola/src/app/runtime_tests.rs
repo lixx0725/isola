@@ -6,7 +6,7 @@ fn receive(rx: &async_channel::Receiver<Event>) -> Preferences {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(Event::Preferences(p)) = rx.try_recv() {
-            return p;
+            return *p;
         }
         assert!(std::time::Instant::now() < deadline, "Update timed out");
         thread::sleep(Duration::from_millis(10));
@@ -107,4 +107,43 @@ fn freeze_uses_configured_zone() {
     assert_eq!(session.read().unwrap().unwrap(), start);
     std::fs::write(&path, "[system.time]\ntimezone='UTC'\n").unwrap();
     assert_eq!(freeze(&["status"]).unwrap(), "Frozen 2026-12-31T23:59:50");
+}
+
+#[test]
+fn frozen_countdown_completes_without_a_window() {
+    use isola_components::time::features::timer::{Action, State};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let p = config::initialize(&path).unwrap();
+    let (worker, events) = start(path.clone(), p).unwrap();
+    let simulate = |args: &[&str]| {
+        crate::mock::dispatch(
+            &path,
+            "time",
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        worker.commands.send(Signal::Reload).unwrap();
+    };
+    let next = || {
+        let stop = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(Event::Timer(u)) = events.try_recv() {
+                return u.state;
+            }
+            assert!(std::time::Instant::now() < stop);
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    simulate(&["freeze", "2027-01-01", "07:59:50"]);
+    assert_eq!(next(), State::Idle);
+    worker
+        .commands
+        .send(Signal::Timer(Action::Start(10), true))
+        .unwrap();
+    assert!(matches!(next(), State::Running { .. }));
+    simulate(&["advance", "10s"]);
+    assert!(matches!(next(), State::Completed(_)));
+    simulate(&["resume"]);
+    assert_eq!(next(), State::Idle);
 }

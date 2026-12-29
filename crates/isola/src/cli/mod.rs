@@ -25,7 +25,7 @@ pub enum Command {
     Restart,
     /// 查询桌面实例状态，不唤起窗口。
     Status,
-    /// 读取或写入设置，省略键则列出所有公开设置。
+    /// 读取或写入设置，省略键则列出顶级分组。
     #[command(visible_alias = "cfg")]
     Config {
         /// 规范键或短别名。
@@ -37,6 +37,9 @@ pub enum Command {
         /// 显示字段说明、别名和可选项。
         #[arg(long,requires="key",conflicts_with_all=["value","unset","interactive"])]
         info: bool,
+        /// 仅输出字段的 JSON 值，适合脚本调用。
+        #[arg(long,requires="key",conflicts_with_all=["info","interactive","unset","value"])]
+        raw: bool,
         /// 在终端交互式编辑。
         #[arg(short,long,requires="key",conflicts_with_all=["value","unset"])]
         interactive: bool,
@@ -80,17 +83,14 @@ impl Command {
                 value,
                 unset,
                 info,
+                raw,
                 interactive,
             } => {
-                let Some(key) = key else {
-                    let p = config::load(path)?;
-                    return Ok(crate::settings::registry()
-                        .iter()
-                        .filter(|f| f.cli && !f.sensitive)
-                        .map(|f| format!("{} = {}", f.key, f.value(&p)))
-                        .collect::<Vec<_>>()
-                        .join("\n"));
-                };
+                let query = value.is_empty() && !interactive && !unset;
+                if query && !raw && !info && key.as_deref().and_then(resolve).is_none() {
+                    return browse(path, key.as_deref());
+                }
+                let key = key.ok_or("Expected setting")?;
                 let field = resolve(&key).ok_or("Unknown setting")?;
                 if info {
                     return Ok(editor::help(field));
@@ -123,10 +123,47 @@ impl Command {
                 if field.sensitive {
                     return Ok("Configured".into());
                 }
+                if query && !raw {
+                    return Ok(format!(
+                        "{} = {}\n{} · {}",
+                        field.key,
+                        field.value(&p),
+                        field.title,
+                        field.description
+                    ));
+                }
                 Ok(field.value(&p).to_string())
             }
         }
     }
+}
+/// 仅列出当前层级。规范键负责去重，别名只参与叶字段解析。
+fn browse(path: &Path, group: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+    let prefs = config::load(path)?;
+    let prefix = group.map_or(String::new(), |key| format!("{key}."));
+    let depth = prefix.matches('.').count();
+    let mut rows = std::collections::BTreeMap::new();
+    for f in crate::settings::registry()
+        .iter()
+        .filter(|f| f.cli && !f.sensitive)
+    {
+        let Some(tail) = f.key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if let Some((name, _)) = tail.split_once('.') {
+            rows.entry(name)
+                .or_insert_with(|| format!("{prefix}{name}  {}", f.groups[depth]));
+        } else {
+            rows.insert(
+                tail,
+                format!("{} = {}  {}", f.key, f.value(&prefs), f.title),
+            );
+        }
+    }
+    if rows.is_empty() {
+        return Err("Unknown setting or group".into());
+    }
+    Ok(rows.into_values().collect::<Vec<_>>().join("\n"))
 }
 #[cfg(test)]
 mod tests {
@@ -142,7 +179,26 @@ mod tests {
                 .unwrap()
                 .run(&path)
         };
-        assert_eq!(run(&["isola", "cfg", "time.ms"]).unwrap(), "false");
+        assert_eq!(run(&["isola", "cfg", "time.ms", "--raw"]).unwrap(), "false");
+        let root = run(&["isola", "cfg"]).unwrap();
+        assert!(root.contains("时间组件") && !root.contains("time."));
+        let time = run(&["isola", "cfg", "time"]).unwrap();
+        assert!(time.contains("time.timer") && !time.contains("time.timer.enabled"));
+        assert!(
+            run(&["isola", "cfg", "time.ms"])
+                .unwrap()
+                .contains("time.milliseconds = false")
+        );
+        assert!(
+            run(&["isola", "cfg", "time.timer"])
+                .unwrap()
+                .contains("time.timer.notification")
+        );
+        assert!(
+            run(&["isola", "cfg", "time.timer.notification"])
+                .unwrap()
+                .contains("time.timer.notification.level")
+        );
         assert!(!path.exists());
         assert!(
             run(&["isola", "cfg", "notification.shake", "--info"])
@@ -159,7 +215,7 @@ mod tests {
         );
         assert!(run(&["isola", "cfg", "notification.shake", "on", "6"]).is_err());
         assert_eq!(
-            run(&["isola", "cfg", "notification.shake"]).unwrap(),
+            run(&["isola", "cfg", "notification.shake", "--raw"]).unwrap(),
             r#"{"on":4}"#
         );
         assert_eq!(
@@ -175,7 +231,7 @@ mod tests {
         assert_eq!(run(&["isola", "cfg", "time.ms", "true"]).unwrap(), "true");
         assert!(run(&["isola", "cfg", "time.ms", "invalid"]).is_err());
         assert_eq!(
-            run(&["isola", "config", "time.milliseconds"]).unwrap(),
+            run(&["isola", "config", "time.milliseconds", "--raw"]).unwrap(),
             "true"
         );
         assert_eq!(
@@ -193,4 +249,44 @@ mod tests {
         assert_eq!(scene.command.unwrap().run(&path).unwrap(), "00:00:00.009");
         assert!(!path.exists());
     }
+}
+
+#[test]
+fn lists_are_ordered_and_invalid_updates_are_atomic() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let run = |args: &str| {
+        Cli::try_parse_from(args.split_whitespace())
+            .unwrap()
+            .command
+            .unwrap()
+            .run(&path)
+    };
+    assert_eq!(
+        run("isola cfg time.tabs timer clock").unwrap(),
+        r#"["timer","clock"]"#
+    );
+    assert_eq!(
+        run("isola cfg time.timer.presets 30s 5m").unwrap(),
+        r#"["30s","5m"]"#
+    );
+    assert_eq!(
+        run("isola cfg time.timer.notification.shake on 3").unwrap(),
+        r#"{"on":3}"#
+    );
+    let original = std::fs::read(&path).unwrap();
+    for invalid in [
+        "time.tabs timer timer",
+        "time.tabs unknown",
+        "time.timer.default 0s",
+        "time.timer.default 100h",
+        "time.timer.presets 1m 60s",
+        "time.timer.notification.duration 61s",
+        "time.timer.notification.shake on 6",
+    ] {
+        assert!(run(&format!("isola cfg {invalid}")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    assert_eq!(run("isola cfg time.tabs []").unwrap(), "[]");
+    assert!(config::load(&path).unwrap().time.pages().next().is_none());
 }

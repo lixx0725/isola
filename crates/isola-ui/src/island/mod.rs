@@ -1,11 +1,17 @@
 //! 岛只负责统一排版、外壳、裁剪和刷新，不读取特定组件的配置。
+mod input;
+mod render;
 mod surface;
+use crate::{components::Compact, motion::Tween};
+use std::time::Instant;
+/// 组件身份与可选附属身份一起形成稳定的点击目标。
+type Target = (isola_core::component::ComponentId, Option<&'static str>);
 use crate::{
-    components::{Appearance, RenderContext, View},
-    layout::{GAP, Row},
-    theme::{TextStyleExt, Theme},
+    components::{Appearance, View},
+    layout::Row,
+    theme::Theme,
 };
-use gpui::{Task, Window, div, prelude::*, px};
+use gpui::{Task, Window, prelude::*};
 use isola_core::{
     component::{ComponentContext, ComponentRegistry, Refresh},
     services::AppServices,
@@ -38,9 +44,29 @@ pub struct Island<P: Appearance> {
     /// 取消旧任务后再调度新帧。
     wake: Option<Task<()>>,
     /// 已生效的原生宽度和 DPI。
-    region: Option<(f32, f32, bool)>,
+    region: Option<(f32, f32, u8)>,
     /// 面板以稳定组件身份关联，重排后不能误开相邻组件。
-    opened: Option<isola_core::component::ComponentId>,
+    opened: Option<Target>,
+    /// 上一次按下的内容，用于判别双击。
+    last: Option<Target>,
+    /// 双击后仅保留这一项。
+    solo: Option<Target>,
+    /// 临时摘要。
+    preview: Option<Target>,
+    /// 取消时同时取消待执行的回调。
+    hover: Option<Task<()>>,
+    /// 退出过渡期间保留原内容。
+    popup: Option<(Target, bool)>,
+    /// 弹出层透明度。
+    fade: Tween,
+    /// 收窄期间沿用原裁剪宽度，只在动画结束时缩小区域。
+    clip_width: f32,
+    /// 主岛宽度缓动。
+    extent: Tween,
+    /// 非零时播放一次整岛偏移。
+    shake: Option<(Instant, u8)>,
+    /// 仅在设置变更时读取平台动效偏好。
+    animate: bool,
     /// 键盘关闭仅在本窗口获得焦点时生效。
     focus: gpui::FocusHandle,
     /// 平台回调。
@@ -65,6 +91,16 @@ impl<P: Appearance> Island<P> {
         .detach();
         let mut island = Self {
             opened: None,
+            last: None,
+            solo: None,
+            preview: None,
+            hover: None,
+            popup: None,
+            fade: Tween::new(0.),
+            extent: Tween::new(0.),
+            clip_width: 0.,
+            shake: None,
+            animate: prefs.animations(),
             focus: cx.focus_handle(),
             services,
             prefs,
@@ -77,6 +113,7 @@ impl<P: Appearance> Island<P> {
             clip,
         };
         island.rebuild(window);
+        island.extent = Tween::new(island.row.width);
         island
     }
     /// 尺寸变化时统一测量，不在逐帧绘制中查询字体。
@@ -85,29 +122,64 @@ impl<P: Appearance> Island<P> {
             preferences: &self.prefs,
             services: &self.services,
         });
+        if !self.prefs.focus_enabled() || !self.items().any(|(id, ..)| Some(id) == self.solo) {
+            self.solo = None;
+        }
         self.row = Row::measure(
-            self.components
-                .active()
-                .filter_map(|c| c.compact())
-                .map(|c| c.measure(window, &self.theme)),
+            self.items()
+                .filter(|(id, ..)| self.in_row(*id))
+                .map(|(_, _, compact)| compact.measure(window, &self.theme)),
             WIDTH - 32.,
         );
-        // 组件被停用或收纳时必须一并收起面板，避免透明区域继续拦截鼠标。
-        if let Some(id) = self.opened
-            && !self
-                .components
-                .active()
-                .filter(|c| c.compact().is_some())
+        let valid = |id| {
+            self.items()
+                .filter(|(id, ..)| self.in_row(*id))
                 .take(self.row.slots.len())
-                .any(|c| c.descriptor().id == id && c.panel().is_some())
-        {
+                .any(|(key, v, _)| key == id && v.has_panel(id.1))
+        };
+        if self.opened.is_some_and(|id| !valid(id)) {
             self.opened = None;
         }
+        self.hover = None;
+        self.preview = None;
         self.wake = None;
     }
-    /// 换源只刷新当前帧，不重新测量字体。
-    pub fn set_services(&mut self, services: AppServices, cx: &mut Context<Self>) {
+    /// 主内容和临时项按相同顺序参与布局与绘制，无需每帧分配列表。
+    fn items(&self) -> impl Iterator<Item = (Target, &dyn View<P>, &dyn Compact)> {
+        self.components.active().flat_map(|view| {
+            let id = view.descriptor().id;
+            view.compact()
+                .map(|c| ((id, None), view, c))
+                .into_iter()
+                .chain((0..).map_while(move |index| {
+                    view.accessory(index)
+                        .map(|(name, c)| ((id, Some(name)), view, c))
+                }))
+        })
+    }
+    /// 聚焦仅筛选布局，不停用其他组件。
+    fn in_row(&self, id: Target) -> bool {
+        self.solo.is_none_or(|s| s == id)
+    }
+    /// 只在业务快照变化时重建布局，面板与任务不随读秒重新注册。
+    pub fn content_changed(&mut self, strength: u8, window: &Window, cx: &mut Context<Self>) {
+        self.rebuild(window);
+        if self.presented && self.animate && strength > 0 {
+            self.shake = Some((Instant::now(), strength));
+        }
+        cx.notify();
+    }
+    /// 同一来源的推进只刷新当前帧，跨来源则先释放旧入口。
+    pub fn set_services(&mut self, services: AppServices, window: &Window, cx: &mut Context<Self>) {
+        let switched = self.services.time().frozen != services.time().frozen;
         self.services = services;
+        if switched {
+            self.popup = None;
+            self.opened = None;
+            self.rebuild(window);
+            cx.notify();
+            return;
+        }
         self.components.reconcile(&ComponentContext {
             preferences: &self.prefs,
             services: &self.services,
@@ -119,6 +191,11 @@ impl<P: Appearance> Island<P> {
     pub fn set_presented(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.presented = shown;
         if !shown {
+            self.hover = None;
+            self.preview = None;
+            self.popup = None;
+            self.shake = None;
+            self.fade = Tween::new(0.);
             self.opened = None;
         }
         self.wake = None;
@@ -132,6 +209,7 @@ impl<P: Appearance> Island<P> {
         if next.family() != self.prefs.family() {
             self.theme = Theme::new(cx, next.family());
         }
+        self.animate = next.animations();
         self.prefs = next;
         self.rebuild(window);
         self.clip_surface(window);
@@ -139,8 +217,17 @@ impl<P: Appearance> Island<P> {
     }
     /// Windows 区域只在几何信息改变时提交，禁用时使用空区域。
     fn clip_surface(&mut self, window: &Window) {
-        let width = self.row.width;
-        let key = (width, window.scale_factor(), self.opened.is_some());
+        let width = if self.row.slots.is_empty() {
+            0.
+        } else {
+            self.clip_width.max(self.row.width)
+        };
+        let kind = match self.popup {
+            None => 0,
+            Some((_, true)) => 1,
+            Some(_) => 2,
+        };
+        let key = (width, window.scale_factor(), kind);
         if self.region == Some(key) {
             return;
         }
@@ -153,13 +240,17 @@ impl<P: Appearance> Island<P> {
                 PAD + BAR + 6.,
                 58.,
             ],
-            [(WIDTH - 320.) / 2., PAD + BAR + 6., 320., 202., 44.],
+            if kind == 1 {
+                [(WIDTH - 252.) / 2., PAD + BAR + 6., 252., 50., 44.]
+            } else {
+                [(WIDTH - 320.) / 2., PAD + BAR + 6., 320., 202., 44.]
+            },
         ];
         if (self.clip)(
             window,
             &boxes[..if width == 0. {
                 0
-            } else if self.opened.is_some() {
+            } else if kind != 0 {
                 2
             } else {
                 1
@@ -190,94 +281,5 @@ impl<P: Appearance> Island<P> {
             }
             Refresh::After(_) => {}
         }
-    }
-}
-
-impl<P: Appearance> Render for Island<P> {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.clip_surface(window);
-        let mut root = div()
-            .body_style(&self.theme)
-            .relative()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.opened = None;
-                    cx.notify();
-                }
-            }));
-        if !self.presented || self.row.slots.is_empty() {
-            self.wake = None;
-            return root;
-        }
-        let frame = self.services.frame();
-        let context = RenderContext {
-            theme: &self.theme,
-            frame: &frame,
-        };
-        let mut next = Refresh::Idle;
-        let width = self.row.width;
-        let mut shell = div()
-            .absolute()
-            .top(px(PAD))
-            .left(px((WIDTH - width) / 2.))
-            .w(px(width))
-            .h(px(BAR))
-            .flex()
-            .gap(px(GAP))
-            .items_center()
-            .justify_center()
-            .child(surface::capsule());
-        // 设计约定：绘制和测量必须过滤相同的能力，否则无常驻内容的组件会错占槽位。
-        for ((view, component), slot) in self
-            .components
-            .active()
-            .filter_map(|view| view.compact().map(|compact| (view, compact)))
-            .zip(&self.row.slots)
-        {
-            next = next.merge(component.refresh(&context));
-            let mut slot_view = div()
-                .w(px(*slot))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(component.render_compact(&context));
-            if let Some(panel) = view.panel() {
-                let id = view.descriptor().id;
-                slot_view = slot_view.cursor_pointer().on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |view, _, window, cx| {
-                        view.opened = (view.opened != Some(id)).then_some(id);
-                        if view.opened.is_some() {
-                            window.activate_window();
-                            window.focus(&view.focus, cx);
-                        }
-                        cx.notify();
-                    }),
-                );
-                if self.opened == Some(id) {
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .left(px((WIDTH - 320.) / 2.))
-                            .top(px(PAD + BAR + 6.))
-                            .child(panel.render_panel(&context)),
-                    );
-                }
-            }
-            shell = shell.child(slot_view);
-        }
-        self.schedule(
-            if window.is_visible() {
-                next
-            } else {
-                Refresh::Idle
-            },
-            window,
-            cx,
-        );
-        root.child(shell)
     }
 }

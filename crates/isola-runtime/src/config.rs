@@ -20,7 +20,7 @@ pub struct Notification {
     /// 是否接收静默提醒。
     #[setting(cli,title="启用通知",editor=Editor::Toggle)]
     pub enabled: bool,
-    /// 重要提醒的整岛抖动强度。
+    /// 所有提醒的整岛抖动强度上限。
     #[setting(cli,title="整岛抖动",editor=Editor::Choice(Shake::OPTIONS))]
     pub shake: Shake,
 }

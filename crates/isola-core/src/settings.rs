@@ -10,6 +10,8 @@ pub enum Editor {
     Toggle,
     /// UTF-8 文本。
     Text,
+    /// 有序字符串列表。
+    List,
     /// 正时长，文本形式如 260ms。
     Duration,
     /// 枚举及可选的整数参数。
@@ -55,6 +57,8 @@ pub struct Setting<R> {
     pub aliases: &'static [&'static str],
     /// 从字段文档生成 CLI 与窗口共用的帮助。
     pub description: &'static str,
+    /// 从根到父组的中文说明，与规范键的层级对应。
+    pub groups: Vec<&'static str>,
     /// 展示用标题。
     pub title: &'static str,
     /// 输入类型及范围。

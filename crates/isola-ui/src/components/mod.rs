@@ -3,6 +3,12 @@
 pub trait Appearance: PartialEq + 'static {
     /// 已配置的字体族名。
     fn family(&self) -> &str;
+    /// 延迟只用于主动声明了预览的内容。
+    fn preview_options(&self) -> &crate::config::Preview;
+    /// 用户是否允许双击聚焦。
+    fn focus_enabled(&self) -> bool;
+    /// 已合并平台偏好的动效开关。
+    fn animations(&self) -> bool;
 }
 use crate::theme::Theme;
 use gpui::{AnyElement, Window};
@@ -13,6 +19,8 @@ use isola_core::{
 
 /// 渲染只读输入，不提供事件循环或配置写入入口。
 pub struct RenderContext<'a> {
+    /// 动画统一服从外壳策略。
+    pub animate: bool,
     /// 多个组件共享同一次采样。
     pub frame: &'a FrameSnapshot,
     /// 已解析的显示样式。
@@ -42,8 +50,22 @@ pub trait View<P>: Component<P> {
     fn compact(&self) -> Option<&dyn Compact> {
         None
     }
+    /// 按连续索引提供活动附属内容，稳定名称与页签位置无关。
+    fn accessory(&self, _index: usize) -> Option<(&'static str, &dyn Compact)> {
+        None
+    }
+    /// 路由由父组件解释，外壳不识别具体功能。
+    fn select(&self, _source: Option<&'static str>) {}
+    /// 当前入口能否打开详情。
+    fn has_panel(&self, _source: Option<&'static str>) -> bool {
+        self.panel().is_some()
+    }
+    /// 键盘优先交给打开的面板。返回 true 时外壳不再消费。
+    fn key(&self, _event: &gpui::KeyDownEvent, _frozen: bool) -> bool {
+        false
+    }
     /// 没有摘要时无需启动预览定时器。
-    fn preview(&self) -> Option<&dyn Preview> {
+    fn preview(&self, _source: Option<&str>) -> Option<&dyn Preview> {
         None
     }
     /// 同一实例按需公开面板能力。未提供时不会拦截点击。
@@ -53,6 +75,10 @@ pub trait View<P>: Component<P> {
 }
 /// 仅常驻展示参与测量，详情和预览不要求实现它。
 pub trait Compact {
+    /// 聚焦边框颜色。未声明的内容不参加双击聚焦。
+    fn focus_color(&self) -> Option<u32> {
+        None
+    }
     /// 不含胶囊左右留白的内容宽度。
     fn measure(&self, window: &Window, theme: &Theme) -> f32;
     /// 自行构造紧凑内容，不修改外壳和其他组件。
@@ -63,6 +89,10 @@ pub trait Compact {
 
 /// 详情面板复用同一帧与主题，外壳处理打开、失焦和关闭。
 pub trait Panel {
+    /// 仅可见页面可以申请过渡帧。
+    fn panel_refresh(&self, _: &RenderContext<'_>) -> Refresh {
+        Refresh::Idle
+    }
     /// 当前标准内容尺寸为 320 × 202 逻辑像素。
     fn render_panel(&self, cx: &RenderContext<'_>) -> AnyElement;
 }

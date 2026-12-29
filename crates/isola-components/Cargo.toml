@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+isola-runtime.workspace = true
 isola-core.workspace = true
 isola-macros.workspace = true
 serde.workspace = true

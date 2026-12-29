@@ -47,3 +47,36 @@ pub fn clip_window(window: WindowHandle<'_>, scale: f32, boxes: &[[f32; 5]]) -> 
     }
     true
 }
+/// 读取当前用户的客户区动画设置。查询失败时沿用正常动效。
+pub fn animations_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut enabled = 1i32;
+    // SAFETY: GET 操作向有效的 BOOL 栈地址写入，不转移所有权。
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut enabled as *mut i32).cast(),
+            0,
+        )
+    };
+    ok == 0 || enabled != 0
+}
+
+/// 读取 Windows 的演示、忙碌和全屏状态。系统查询失败时保留普通交互。
+pub fn quiet_mode() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState,
+    };
+    let mut state = 0;
+    // SAFETY: 输出参数在调用期间独占且有效，函数不持有该地址。
+    let status = unsafe { SHQueryUserNotificationState(&mut state) };
+    status >= 0
+        && matches!(
+            state,
+            QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_QUIET_TIME
+        )
+}
