@@ -1,4 +1,5 @@
 //! 岛和组件共享的展示契约。生命周期由核心管理，所有 GPUI 类型留在视图层。
+//! 设计约定：Compact 和 Focus 独立提供内容；Panel 由组件所有，Preview 跟随入口。接入顺序见 docs/COMPONENTS.md。
 /// 岛仅读取影响外壳的配置，不依赖任何具体组件。
 pub trait Appearance: PartialEq + 'static {
     /// 已配置的字体族名。
@@ -54,6 +55,22 @@ pub trait View<P>: Component<P> {
     fn accessory(&self, _index: usize) -> Option<(&'static str, &dyn Compact)> {
         None
     }
+    /// 设计约定：按来源单独查询聚焦资格。无视图时拒绝进入，不回退到常驻视图。
+    fn focus(&self, _source: Option<&str>) -> Option<&dyn Focus> {
+        None
+    }
+    /// 面板已经打开时检查当前页，原触发项消失不一定导致页面失效。
+    fn keep_panel(&self) -> bool {
+        self.panel().is_some()
+    }
+    /// 预留设计：第二批由外壳选择唯一进度来源，颜色跟随主题。
+    fn outline(
+        &self,
+        _source: Option<&str>,
+        _cx: &RenderContext<'_>,
+    ) -> isola_core::presentation::Outline {
+        isola_core::presentation::Outline::Inherit
+    }
     /// 路由由父组件解释，外壳不识别具体功能。
     fn select(&self, _source: Option<&'static str>) {}
     /// 当前入口能否打开详情。
@@ -61,7 +78,7 @@ pub trait View<P>: Component<P> {
         self.panel().is_some()
     }
     /// 键盘优先交给打开的面板。返回 true 时外壳不再消费。
-    fn key(&self, _event: &gpui::KeyDownEvent, _frozen: bool) -> bool {
+    fn key(&self, _event: isola_core::input::Edit, _frozen: bool) -> bool {
         false
     }
     /// 没有摘要时无需启动预览定时器。
@@ -75,10 +92,6 @@ pub trait View<P>: Component<P> {
 }
 /// 仅常驻展示参与测量，详情和预览不要求实现它。
 pub trait Compact {
-    /// 聚焦边框颜色。未声明的内容不参加双击聚焦。
-    fn focus_color(&self) -> Option<u32> {
-        None
-    }
     /// 不含胶囊左右留白的内容宽度。
     fn measure(&self, window: &Window, theme: &Theme) -> f32;
     /// 自行构造紧凑内容，不修改外壳和其他组件。
@@ -100,4 +113,20 @@ pub trait Panel {
 pub trait Preview {
     /// 不得发起网络请求或改变任务状态。
     fn render_preview(&self, cx: &RenderContext<'_>) -> AnyElement;
+}
+
+/// 独占主体的内容契约。显示项提供排版和刷新，系统负责准入与退出。
+pub trait Focus {
+    /// 内容宽度，逻辑像素，不含外壳左右留白。
+    fn focus_width(&self, window: &Window, theme: &Theme) -> f32;
+    /// 期望主体总高度，受原生窗口与分离面板空间约束。
+    fn focus_height(&self) -> f32 {
+        44.
+    }
+    /// 使用同一帧业务读数，可呈现与 Compact 不同的内容。
+    fn render_focus(&self, cx: &RenderContext<'_>) -> AnyElement;
+    /// 只合并当前显示形态的刷新需求。
+    fn focus_refresh(&self, _: &RenderContext<'_>) -> Refresh {
+        Refresh::Idle
+    }
 }

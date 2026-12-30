@@ -3,19 +3,27 @@ mod input;
 mod render;
 mod surface;
 use crate::{components::Compact, motion::Tween};
-use std::time::Instant;
-/// 组件身份与可选附属身份一起形成稳定的点击目标。
-type Target = (isola_core::component::ComponentId, Option<&'static str>);
 use crate::{
     components::{Appearance, View},
     layout::Row,
     theme::Theme,
 };
 use gpui::{Task, Window, prelude::*};
+use isola_core::presentation::{FocusState, ItemId as Target, PanelSession};
 use isola_core::{
     component::{ComponentContext, ComponentRegistry, Refresh},
     services::AppServices,
 };
+use std::time::Instant;
+/// 覆盖层保存内容来源直至淡出完成。面板与预览的有效条件不同。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Popup {
+    /// 预览随具体项目退出。
+    Preview(Target),
+    /// 面板由组件及其当前页决定是否续存。
+    Panel(PanelSession),
+}
+
 /// 原生透明窗口宽度，包含阴影余量。
 pub const WIDTH: f32 = 364.;
 /// 包含底部投影的原生窗口高度。
@@ -43,20 +51,24 @@ pub struct Island<P: Appearance> {
     presented: bool,
     /// 取消旧任务后再调度新帧。
     wake: Option<Task<()>>,
-    /// 已生效的原生宽度和 DPI。
-    region: Option<(f32, f32, u8)>,
+    /// 已生效的裁剪键，含宽度、缩放、分离层类型和主体高度。
+    region: Option<(f32, f32, u8, f32)>,
     /// 面板以稳定组件身份关联，重排后不能误开相邻组件。
-    opened: Option<Target>,
-    /// 上一次按下的内容，用于判别双击。
-    last: Option<Target>,
+    opened: Option<PanelSession>,
+    /// 待确认单击。丢弃任务即可撤销尚未执行的打开操作。
+    pending: Option<(Target, Task<()>)>,
+    /// 通过宿主查询平台当前双击阈值，避免在 UI 内直接调用 Win32。
+    double_click: fn() -> std::time::Duration,
+    /// 主体目标高度（逻辑像素），绘制与裁剪一起使用。
+    height: f32,
     /// 双击后仅保留这一项。
-    solo: Option<Target>,
+    solo: FocusState,
     /// 临时摘要。
     preview: Option<Target>,
     /// 取消时同时取消待执行的回调。
     hover: Option<Task<()>>,
     /// 退出过渡期间保留原内容。
-    popup: Option<(Target, bool)>,
+    popup: Option<Popup>,
     /// 弹出层透明度。
     fade: Tween,
     /// 收窄期间沿用原裁剪宽度，只在动画结束时缩小区域。
@@ -78,21 +90,27 @@ impl<P: Appearance> Island<P> {
         prefs: P,
         components: ComponentRegistry<P, dyn View<P>>,
         services: AppServices,
+        double_click: fn() -> std::time::Duration,
         clip: Clip,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = Theme::new(cx, prefs.family());
         cx.observe_window_activation(window, |view, window, cx| {
-            if !window.is_window_active() && view.opened.take().is_some() {
-                cx.notify();
+            if !window.is_window_active() {
+                view.pending = None;
+                if view.opened.take().is_some() {
+                    cx.notify();
+                }
             }
         })
         .detach();
         let mut island = Self {
             opened: None,
-            last: None,
-            solo: None,
+            pending: None,
+            double_click,
+            height: BAR,
+            solo: FocusState::default(),
             preview: None,
             hover: None,
             popup: None,
@@ -116,50 +134,112 @@ impl<P: Appearance> Island<P> {
         island.extent = Tween::new(island.row.width);
         island
     }
-    /// 尺寸变化时统一测量，不在逐帧绘制中查询字体。
+    /// 配置、来源或业务快照变化时统一测量，不在逐帧绘制中查询字体。
     fn rebuild(&mut self, window: &Window) {
         self.components.reconcile(&ComponentContext {
             preferences: &self.prefs,
             services: &self.services,
         });
-        if !self.prefs.focus_enabled() || !self.items().any(|(id, ..)| Some(id) == self.solo) {
-            self.solo = None;
-        }
+        self.relayout(window);
+    }
+    /// 聚焦切换只改变空间分配，不触发组件配置更新。
+    fn relayout(&mut self, window: &Window) {
+        let mut solo = std::mem::take(&mut self.solo);
+        solo.validate(|id| {
+            self.prefs.focus_enabled()
+                && self
+                    .items()
+                    .any(|(key, v, _)| key == id && v.focus(id.source).is_some())
+        });
+        self.solo = solo;
+        self.height = self
+            .solo
+            .active()
+            .and_then(|id| self.owner(id).and_then(|v| v.focus(id.source)))
+            .map_or(BAR, |f| {
+                f.focus_height().clamp(BAR, HEIGHT - PAD - 202. - 6. - 12.)
+            });
         self.row = Row::measure(
             self.items()
                 .filter(|(id, ..)| self.in_row(*id))
-                .map(|(_, _, compact)| compact.measure(window, &self.theme)),
+                .map(|(id, view, compact)| {
+                    self.solo
+                        .active()
+                        .filter(|v| *v == id)
+                        .and_then(|_| view.focus(id.source))
+                        .map_or_else(
+                            || compact.measure(window, &self.theme),
+                            |f| f.focus_width(window, &self.theme),
+                        )
+                }),
             WIDTH - 32.,
         );
-        let valid = |id| {
-            self.items()
-                .filter(|(id, ..)| self.in_row(*id))
-                .take(self.row.slots.len())
-                .any(|(key, v, _)| key == id && v.has_panel(id.1))
-        };
-        if self.opened.is_some_and(|id| !valid(id)) {
+        // 设计约定：倒计时到期可以撤走临时读数，用户主动打开的有效页仍需保留。
+        if self
+            .opened
+            .is_some_and(|session| !self.owner(session.origin).is_some_and(|v| v.keep_panel()))
+        {
             self.opened = None;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(id, _)| !self.visible(*id))
+        {
+            self.pending = None;
         }
         self.hover = None;
         self.preview = None;
         self.wake = None;
+    }
+    /// 面板按组件查找，不能从已裁剪的可见行反查。
+    fn owner(&self, id: Target) -> Option<&dyn View<P>> {
+        self.components
+            .active()
+            .find(|v| v.descriptor().id == id.owner)
+    }
+    /// 延时输入只允许命中当前布局中仍可见的原目标。
+    fn visible(&self, target: Target) -> bool {
+        self.presented
+            && self
+                .items()
+                .filter(|(id, ..)| self.in_row(*id))
+                .take(self.row.slots.len())
+                .any(|(id, ..)| id == target)
     }
     /// 主内容和临时项按相同顺序参与布局与绘制，无需每帧分配列表。
     fn items(&self) -> impl Iterator<Item = (Target, &dyn View<P>, &dyn Compact)> {
         self.components.active().flat_map(|view| {
             let id = view.descriptor().id;
             view.compact()
-                .map(|c| ((id, None), view, c))
+                .map(|c| {
+                    (
+                        Target {
+                            owner: id,
+                            source: None,
+                        },
+                        view,
+                        c,
+                    )
+                })
                 .into_iter()
                 .chain((0..).map_while(move |index| {
-                    view.accessory(index)
-                        .map(|(name, c)| ((id, Some(name)), view, c))
+                    view.accessory(index).map(|(name, c)| {
+                        (
+                            Target {
+                                owner: id,
+                                source: Some(name),
+                            },
+                            view,
+                            c,
+                        )
+                    })
                 }))
         })
     }
     /// 聚焦仅筛选布局，不停用其他组件。
     fn in_row(&self, id: Target) -> bool {
-        self.solo.is_none_or(|s| s == id)
+        self.solo.active().is_none_or(|s| s == id)
     }
     /// 只在业务快照变化时重建布局，面板与任务不随读秒重新注册。
     pub fn content_changed(&mut self, strength: u8, window: &Window, cx: &mut Context<Self>) {
@@ -174,6 +254,8 @@ impl<P: Appearance> Island<P> {
         let switched = self.services.time().frozen != services.time().frozen;
         self.services = services;
         if switched {
+            self.pending = None;
+            self.solo.clear();
             self.popup = None;
             self.opened = None;
             self.rebuild(window);
@@ -191,6 +273,7 @@ impl<P: Appearance> Island<P> {
     pub fn set_presented(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.presented = shown;
         if !shown {
+            self.pending = None;
             self.hover = None;
             self.preview = None;
             self.popup = None;
@@ -209,6 +292,7 @@ impl<P: Appearance> Island<P> {
         if next.family() != self.prefs.family() {
             self.theme = Theme::new(cx, next.family());
         }
+        self.pending = None;
         self.animate = next.animations();
         self.prefs = next;
         self.rebuild(window);
@@ -224,10 +308,10 @@ impl<P: Appearance> Island<P> {
         };
         let kind = match self.popup {
             None => 0,
-            Some((_, true)) => 1,
+            Some(Popup::Preview(_)) => 1,
             Some(_) => 2,
         };
-        let key = (width, window.scale_factor(), kind);
+        let key = (width, window.scale_factor(), kind, self.height);
         if self.region == Some(key) {
             return;
         }
@@ -237,13 +321,13 @@ impl<P: Appearance> Island<P> {
                 (WIDTH - width) / 2. - 12.,
                 0.,
                 width + 24.,
-                PAD + BAR + 6.,
+                PAD + self.height + 6.,
                 58.,
             ],
             if kind == 1 {
-                [(WIDTH - 252.) / 2., PAD + BAR + 6., 252., 50., 44.]
+                [(WIDTH - 252.) / 2., PAD + self.height + 6., 252., 50., 44.]
             } else {
-                [(WIDTH - 320.) / 2., PAD + BAR + 6., 320., 202., 44.]
+                [(WIDTH - 320.) / 2., PAD + self.height + 6., 320., 202., 44.]
             },
         ];
         if (self.clip)(

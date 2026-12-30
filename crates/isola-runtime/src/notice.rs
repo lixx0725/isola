@@ -1,4 +1,5 @@
 //! 静默提醒与动效策略。只接收已脱敏的展示模型，不持有原始消息和凭据。
+//! 设计约定：单次业务撤销调用 dismiss，整个组件停用才调用 release。过期与收起均不代替来源应用的已读操作。
 use isola_core::component::ComponentId;
 #[cfg(test)]
 use std::time::Duration;

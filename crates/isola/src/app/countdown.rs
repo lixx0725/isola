@@ -10,6 +10,12 @@ use isola_runtime::{
 use std::time::{Duration, Instant};
 /// 同一时间线最多运行一个倒计时。
 const KEY: Key = Key(ComponentId("time"), "timer", 0);
+/// 设计约定：单次取消只清理对应提醒，避免未来共享时间组件时顺带清掉闹钟。
+const COMPLETION: Identity = Identity {
+    owner: KEY.0,
+    source: "time.timer",
+    instance: 0,
+};
 /// 调度器和提示中心与同一时间线一起释放。
 #[derive(Default)]
 struct Lane {
@@ -48,7 +54,7 @@ impl Lane {
             return;
         }
         self.scheduler.cancel(KEY);
-        self.center.release(KEY.0);
+        self.center.dismiss(COMPLETION);
         self.state = next;
         if let State::Running { .. } = next {
             self.scheduler
@@ -88,11 +94,7 @@ impl Lane {
                 Shake::Off => 0,
             });
             let notice = Notice {
-                id: Identity {
-                    owner: KEY.0,
-                    source: "time.timer",
-                    instance: 0,
-                },
+                id: COMPLETION,
                 stage: Stage::Completed,
                 expires: now + cfg.lifetime(),
                 content: (),

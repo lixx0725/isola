@@ -1,4 +1,5 @@
 //! 最新格式配置文件。宿主负责互斥与原子写入，校验统一交给核心。
+//! 设计约定：先在锁内读取最新快照，再检查候选和写回结果。校验失败不能覆盖最后有效的用户配置。
 use crate::settings::{self, Edit, Issue, Preferences, Source};
 use std::{
     fs,

@@ -1,4 +1,5 @@
 //! 页面由时间组件装配。窗口负责外层定位、裁剪和收起。
+//! 设计约定：页签切换只改变当前页面。正在计时的任务仍由宿主维护，不能依赖页签存活。
 use super::{Tab, TimeComponent};
 use crate::time::features::clock;
 use gpui::{AnyElement, div, prelude::*, px, rgb};

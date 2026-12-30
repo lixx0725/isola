@@ -1,4 +1,5 @@
 //! 将托盘、单实例、控制台和配置线程接入 GPUI 主线程。
+//! 预留设计：当前只有主岛窗口。P2.2 引入独立设置窗口前收窄 on_window_closed 的退出条件（R8）。
 use super::runtime::{self, Event, Signal};
 use crate::config;
 use gpui::{
@@ -87,6 +88,7 @@ pub fn run(
                         },
                     ),
                     initial,
+                    isola_platform::double_click_interval,
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|h| {
                             isola_platform::clip_window(h, window.scale_factor(), boxes)

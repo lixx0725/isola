@@ -1,13 +1,14 @@
 //! 倒计时的附属读数、摘要、面板共用一份只读快照。
+//! 预留设计：本批仅提供外圈意图。下一批在主岛统一绘制后再移除局部环，不能让同一进度绘制两次。
 use super::{
     Action, State,
-    draft::{Draft, display},
+    draft::{Draft, display, draft as new_draft, total},
 };
 use crate::time::config::{Timer, seconds};
-use gpui::{AnyElement, ScrollEvent, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, div, prelude::*, px, rgb, rgba};
 use isola_core::component::Refresh;
 use isola_ui::{
-    components::{Compact, Panel, Preview, RenderContext},
+    components::{Compact, Focus, Panel, Preview, RenderContext},
     theme::{TextStyleExt, Theme},
 };
 use std::{
@@ -37,7 +38,7 @@ impl TimerView {
     pub(crate) fn new(state: Rc<Cell<State>>, send: impl Fn(Action, bool) + 'static) -> Self {
         Self {
             state,
-            draft: Rc::new(RefCell::new(Draft::new(0))),
+            draft: Rc::new(RefCell::new(new_draft(0))),
             frozen: false,
             enabled: false,
             initial: 0,
@@ -49,7 +50,7 @@ impl TimerView {
     pub(crate) fn reset(&mut self) {
         self.enabled = false;
         self.initial = 0;
-        self.draft.replace(Draft::new(0));
+        self.draft.replace(new_draft(0));
     }
     /// 不因时区和精度变化而覆盖输入。
     pub(crate) fn configure(&mut self, p: &Timer, frozen: bool) {
@@ -64,16 +65,16 @@ impl TimerView {
             || switched
             || (self.initial != initial
                 && self.state.get() == State::Idle
-                && self.draft.borrow().seconds() == self.initial)
+                && total(&self.draft.borrow()) == self.initial)
         {
-            self.draft.replace(Draft::new(initial));
+            self.draft.replace(new_draft(initial));
         }
         if switched {
             self.state.set(State::Idle);
         }
         if !switched && self.state.get() != State::Idle {
             self.draft
-                .replace(Draft::new(self.state.get().total().as_secs() as u32));
+                .replace(new_draft(self.state.get().total().as_secs() as u32));
         }
         self.enabled = true;
         self.frozen = frozen;
@@ -88,98 +89,46 @@ impl TimerView {
     pub(crate) fn visible(&self) -> bool {
         self.enabled && self.state.get() != State::Idle
     }
+    /// 外壳可读取进度，不得用这个值反推到期或执行任务。
+    pub(crate) fn outline(&self, cx: &RenderContext<'_>) -> isola_core::presentation::Outline {
+        use isola_core::presentation::Outline;
+        let state = self.state.get();
+        match state {
+            State::Running { .. } | State::Paused { .. } => Outline::Progress {
+                remaining: (state.remaining(cx.frame.business.elapsed).as_secs_f32()
+                    / state.total().as_secs_f32())
+                .clamp(0., 1.),
+                running: matches!(state, State::Running { .. }) && cx.ticking(),
+            },
+            _ => Outline::Suppress,
+        }
+    }
+    /// 颜色只表达计时状态，不能决定聚焦资格。
+    fn status_color(&self, cx: &RenderContext<'_>) -> u32 {
+        if matches!(self.state.get(), State::Completed(_)) {
+            0x70dabb
+        } else {
+            cx.theme.accent
+        }
+    }
     /// 快照里的小数秒在展示时才进位。
     fn label(&self, cx: &RenderContext<'_>) -> String {
         let left = self.state.get().remaining(cx.frame.business.elapsed);
         display(left.as_secs_f64().ceil() as u32)
     }
     /// 编辑优先消费 Esc，未编辑时由岛收起。
-    pub(crate) fn key(&self, event: &gpui::KeyDownEvent, frozen: bool) -> bool {
+    pub(crate) fn key(&self, event: isola_core::input::Edit, frozen: bool) -> bool {
         if !self.enabled || self.visible() {
             return false;
         }
         let mut d = self.draft.borrow_mut();
-        let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            return d.cancel();
-        }
-        if key == "enter" {
-            if d.seconds() > 0 {
-                (self.send)(Action::Start(d.seconds().into()), frozen)
+        if event == isola_core::input::Edit::Confirm {
+            if total(&d) > 0 {
+                (self.send)(Action::Start(total(&d).into()), frozen);
             }
             return true;
         }
-        let Some(i) = d.selected else { return false };
-        let step = if event.keystroke.modifiers.shift {
-            5
-        } else {
-            1
-        };
-        match key {
-            "left" => d.select(i.saturating_sub(1)),
-            "right" => d.select(i + 1),
-            "up" => d.step(i, step),
-            "down" => d.step(i, -step),
-            "backspace" | "delete" => {
-                d.parts[i] = 0;
-                d.select(i);
-            }
-            _ => {
-                if let Ok(n) = key.parse() {
-                    d.digit(n)
-                } else {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-    /// 三段独立的热区，滚轮不要求先点击。
-    fn editor(&self) -> gpui::Div {
-        let d = self.draft.borrow();
-        let mut row = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(32.))
-            .line_height(px(44.));
-        for (i, n) in d.parts.iter().enumerate() {
-            if i > 0 {
-                row = row.child(div().text_color(rgb(0x85858c)).child(":"))
-            }
-            let edit = self.draft.clone();
-            let wheel = edit.clone();
-            row = row.child(
-                div()
-                    .id(("part", i))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(52.))
-                    .h(px(44.))
-                    .rounded(px(11.))
-                    .when(d.selected == Some(i), |d| {
-                        d.bg(rgba(0xffad3725)).text_color(rgb(0xffb748))
-                    })
-                    .hover(|s| s.bg(rgba(0xffffff12)))
-                    .child(format!("{n:02}"))
-                    .on_click(move |_, w, _| {
-                        edit.borrow_mut().select(i);
-                        w.refresh()
-                    })
-                    .on_scroll(move |e: &ScrollEvent, w, _| {
-                        let y = f32::from(e.delta.pixel_delta(px(20.)).y);
-                        if y != 0. {
-                            wheel
-                                .borrow_mut()
-                                .step(i, y.signum() as i32 * if e.modifiers.shift { 5 } else { 1 });
-                            w.refresh()
-                        }
-                    }),
-            );
-        }
-        row
+        d.handle(event)
     }
     /// 操作按钮与摘要入口复用相同动作。零秒不允许启动。
     fn button(
@@ -214,7 +163,7 @@ impl TimerView {
     fn actions(&self) -> gpui::Div {
         let mut row = div().flex().gap(px(8.)).justify_center();
         let (label, action) = match self.state.get() {
-            State::Idle => ("开始", Action::Start(self.draft.borrow().seconds().into())),
+            State::Idle => ("开始", Action::Start(total(&self.draft.borrow()).into())),
             State::Running { .. } => ("暂停", Action::Pause),
             State::Paused { .. } => ("继续", Action::Resume),
             State::Completed(_) => ("再来一次", Action::Restart),
@@ -240,13 +189,6 @@ impl Compact for TimerView {
         } else {
             72.
         }
-    }
-    fn focus_color(&self) -> Option<u32> {
-        Some(if matches!(self.state.get(), State::Completed(_)) {
-            0x70dabb
-        } else {
-            0xffb141
-        })
     }
     fn refresh(&self, cx: &RenderContext<'_>) -> Refresh {
         if !cx.ticking() || !matches!(self.state.get(), State::Running { .. }) {
@@ -288,7 +230,7 @@ impl Compact for TimerView {
             })
             .bg(rgba(if done { 0x71dcb522 } else { 0xffb14114 }))
             .text_size(px(13.))
-            .text_color(rgb(self.focus_color().unwrap()))
+            .text_color(rgb(self.status_color(cx)))
             .when(matches!(state, State::Paused { .. }), |s| s.opacity(0.65))
             .child(text)
             .into_any_element()
@@ -336,7 +278,11 @@ impl Panel for TimerView {
             );
         } else {
             body = body
-                .child(self.editor())
+                .child(isola_ui::controls::time_segments(
+                    "timer-part",
+                    &self.draft,
+                    cx.theme,
+                ))
                 .child(div().h(px(24.)).flex().gap(px(4.)).children(
                     self.presets.iter().enumerate().map(|(i, &n)| {
                         let draft = self.draft.clone();
@@ -360,18 +306,47 @@ impl Panel for TimerView {
                             .text_size(px(if label.len() > 5 { 8. } else { 11. }))
                             .cursor_pointer()
                             .text_color(rgb(cx.theme.secondary))
-                            .when(n == self.draft.borrow().seconds(), |s| {
+                            .when(n == total(&self.draft.borrow()), |s| {
                                 s.bg(rgba(0xffb1411c)).text_color(rgb(cx.theme.accent))
                             })
                             .hover(|s| s.bg(rgba(0xffffff12)))
                             .child(label)
                             .on_click(move |_, w, _| {
-                                draft.replace(Draft::new(n));
+                                draft.replace(new_draft(n));
                                 w.refresh()
                             })
                     }),
                 ));
         }
         body.child(self.actions()).into_any_element()
+    }
+}
+
+/// 聚焦使用独占的大读数，外轮廓统一交给主岛。
+impl Focus for TimerView {
+    fn focus_width(&self, _: &gpui::Window, _: &Theme) -> f32 {
+        if self.state.get().total().as_secs() >= 3600 {
+            124.
+        } else {
+            98.
+        }
+    }
+    fn render_focus(&self, cx: &RenderContext<'_>) -> AnyElement {
+        let state = self.state.get();
+        let label = if matches!(state, State::Completed(_)) {
+            "✓ 已完成".to_owned()
+        } else {
+            self.label(cx)
+        };
+        div()
+            .text_size(px(22.))
+            .line_height(px(30.))
+            .text_color(rgb(self.status_color(cx)))
+            .when(matches!(state, State::Paused { .. }), |s| s.opacity(0.65))
+            .child(label)
+            .into_any_element()
+    }
+    fn focus_refresh(&self, cx: &RenderContext<'_>) -> Refresh {
+        self.refresh(cx)
     }
 }

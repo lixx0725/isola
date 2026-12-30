@@ -1,4 +1,5 @@
 //! 小规模内置任务共用一个到期队列。由宿主在到期或发生事件时调用，无轮询线程。
+//! 性能约定：调度器不逐帧扫描。宿主取最早唤醒点并监听外部事件，冻结时间线仅由外部推进。
 use isola_core::{component::ComponentId, event::SystemEvent, services::time::TimeSnapshot};
 use jiff::Timestamp;
 use std::time::Duration;

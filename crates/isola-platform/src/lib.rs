@@ -13,4 +13,4 @@ pub use desktop::{
     request_stop, running, show_window,
 };
 #[cfg(windows)]
-pub use windows::{animations_enabled, clip_window, quiet_mode};
+pub use windows::{animations_enabled, clip_window, double_click_interval, quiet_mode};

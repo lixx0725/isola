@@ -1,5 +1,6 @@
 //! 每帧只采样一次。弹出层固定，整岛反馈作用于胶囊和其中所有文字。
-use super::{Appearance, BAR, Island, PAD, WIDTH, surface};
+//! 性能约定：只合并实际可见形态的刷新需求。render 禁止提交业务动作，任务到期由宿主结算。
+use super::{Appearance, Island, PAD, Popup, WIDTH, surface};
 use crate::{components::RenderContext, layout::GAP, motion, theme::TextStyleExt};
 use gpui::{Window, div, prelude::*, px, rgb, rgba};
 use isola_core::component::Refresh;
@@ -26,15 +27,15 @@ impl<P: Appearance> Render for Island<P> {
         };
         let target = self
             .opened
-            .map(|id| (id, false))
-            .or_else(|| self.preview.map(|id| (id, true)));
-        if target.is_some() {
-            self.popup = target;
+            .map(Popup::Panel)
+            .or_else(|| self.preview.map(Popup::Preview));
+        if let Some(active) = target {
+            self.popup = Some(active);
         }
-        if self
-            .popup
-            .is_some_and(|(id, _)| !self.items().any(|(key, ..)| key == id))
-        {
+        if self.popup.is_some_and(|popup| match popup {
+            Popup::Preview(id) => !self.visible(id),
+            Popup::Panel(session) => !self.owner(session.origin).is_some_and(|v| v.keep_panel()),
+        }) {
             self.popup = None;
         }
         let duration = if !self.animate {
@@ -75,30 +76,39 @@ impl<P: Appearance> Render for Island<P> {
             .top(px(PAD))
             .left(px((WIDTH - width) / 2. + offset))
             .w(px(width))
-            .h(px(BAR))
+            .h(px(self.height))
             .flex()
             .gap(px(GAP))
             .items_center()
             .justify_center()
             .child(surface::capsule());
-        for (index, ((id, view, compact), slot)) in self
+        for ((id, view, compact), slot) in self
             .items()
             .filter(|(id, ..)| self.in_row(*id))
             .zip(&self.row.slots)
-            .enumerate()
         {
-            next = next.merge(compact.refresh(&context));
+            let content = if self.solo.active() == Some(id)
+                && let Some(f) = view.focus(id.source)
+            {
+                next = next.merge(f.focus_refresh(&context));
+                f.render_focus(&context)
+            } else {
+                next = next.merge(compact.refresh(&context));
+                compact.render_compact(&context)
+            };
             let mut item = div()
-                .id(("slot", index))
+                .id((gpui::ElementId::from(id.owner.0), id.source.unwrap_or("")))
                 .w(px(*slot))
-                .h(px(28.))
+                .h(px(self.height - 10.))
                 .rounded_full()
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgba(0xffffff10)))
+                .when(self.solo.active().is_none(), |s| {
+                    s.hover(|s| s.bg(rgba(0xffffff10)))
+                })
                 .child(
                     div()
                         .size_full()
@@ -110,7 +120,7 @@ impl<P: Appearance> Render for Island<P> {
                         } else {
                             1.
                         })
-                        .child(compact.render_compact(&context)),
+                        .child(content),
                 )
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -118,28 +128,21 @@ impl<P: Appearance> Render for Island<P> {
                         s.press(id, e.click_count.is_multiple_of(2), w, cx)
                     }),
                 );
-            if view.preview(id.1).is_some() {
+            if view.preview(id.source).is_some() {
                 item = item
                     .on_hover(cx.listener(move |s, inside: &bool, _, cx| s.hover(id, *inside, cx)));
             }
-            if self.solo == Some(id)
-                && let Some(color) = compact.focus_color()
-            {
-                shell = shell.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded_full()
-                        .border_2()
-                        .border_color(rgb(color)),
-                );
-            }
             shell = shell.child(item);
-            if let Some((opened, summary)) = self.popup
-                && opened == id
-            {
+        }
+        // 设计约定：分离层每帧只绘制一次，独立于触发项的排列与退场。
+        if let Some(popup) = self.popup {
+            let (id, summary) = match popup {
+                Popup::Preview(id) => (id, true),
+                Popup::Panel(session) => (session.origin, false),
+            };
+            if let Some(view) = self.owner(id) {
                 let content = if summary {
-                    view.preview(id.1).map(|p| p.render_preview(&context))
+                    view.preview(id.source).map(|p| p.render_preview(&context))
                 } else {
                     view.panel().map(|p| {
                         next = next.merge(p.panel_refresh(&context));
@@ -152,7 +155,7 @@ impl<P: Appearance> Render for Island<P> {
                         .id("popup")
                         .absolute()
                         .left(px((WIDTH - width) / 2.))
-                        .top(px(PAD + BAR + 6. + (1. - alpha) * 3.))
+                        .top(px(PAD + self.height + 6. + (1. - alpha) * 3.))
                         .w(px(width))
                         .h(px(height))
                         .rounded(px(22.))

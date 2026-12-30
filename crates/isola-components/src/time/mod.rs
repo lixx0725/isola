@@ -7,3 +7,19 @@ mod readout;
 pub use readout::Readout;
 #[cfg(windows)]
 pub(crate) mod view;
+
+/// 设计约定：页签本身可见时，倒计时完成后继续显示编辑器。
+/// 仅由运行任务临时提供的页在任务结束后关闭，不跳转到无关的时钟页。
+#[cfg(any(test, windows))]
+fn page_available(page: Tab, tabs: &[Tab], timer_active: bool) -> bool {
+    tabs.contains(&page) || (page == Tab::Timer && timer_active)
+}
+
+#[test]
+fn panel_does_not_depend_on_the_clicked_slot() {
+    let tabs = [Tab::Clock, Tab::Timer];
+    assert!(page_available(Tab::Timer, &tabs, false));
+    assert!(page_available(Tab::Timer, &[], true));
+    assert!(!page_available(Tab::Timer, &[Tab::Clock], false));
+    assert!(!page_available(Tab::Clock, &[], true));
+}

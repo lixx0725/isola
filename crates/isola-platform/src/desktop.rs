@@ -1,4 +1,5 @@
 //! Windows 会话内的单实例通知与托盘。只向主循环投递动作，不在系统回调中重入 GPUI。
+//! 实现限制：系统句柄随桌面实例释放。以后加入设置窗口时，必须区分关闭二级窗口与退出整个应用。
 use async_channel::{Receiver, Sender};
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 use std::{

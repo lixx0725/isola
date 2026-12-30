@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 pub mod component;
 pub mod event;
+pub mod input;
+pub mod presentation;
 pub mod services;
 pub mod settings;
 extern crate self as isola_core;

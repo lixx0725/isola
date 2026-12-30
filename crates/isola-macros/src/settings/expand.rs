@@ -1,4 +1,5 @@
 //! 生成类型安全的配置访问器。
+//! 设计约定：派生器只输出字段描述与访问器。跨字段约束放在候选快照校验，避免各个入口行为不一致。
 use super::attrs::{Options, Root};
 use darling::{FromDeriveInput, FromField};
 use proc_macro2::TokenStream as Tokens;

@@ -1,4 +1,5 @@
 //! 将原生窗口裁成岛与面板的并集，主岛区域包含投影，区域外透传点击。
+//! 实现限制：当前原生区域同时限制绘制和命中。调整阴影时，在多档 DPI 下同时复核桌面点击穿透。
 use raw_window_handle::{RawWindowHandle, WindowHandle};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRoundRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
@@ -79,4 +80,11 @@ pub fn quiet_mode() -> bool {
             state,
             QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_QUIET_TIME
         )
+}
+
+/// 跟随系统双击设置，与 GPUI 的 Windows 点击计数使用同一时间阈值。
+pub fn double_click_interval() -> std::time::Duration {
+    // SAFETY: 只读用户的双击时间，无入参、指针或需要释放的句柄。
+    let ms = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+    std::time::Duration::from_millis(ms.into())
 }

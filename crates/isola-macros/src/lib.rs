@@ -1,4 +1,5 @@
 //! 编译期生成配置字段的静态描述和访问器，不读文件、不依赖 UI。
+//! 预留设计：设置窗口可复用与 CLI 相同的注册信息。不要在宏中生成布局、执行 I/O 或启停任务。
 #![forbid(unsafe_code)]
 use proc_macro::TokenStream;
 mod settings;

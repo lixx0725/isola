@@ -1,4 +1,5 @@
 //! 单线程串行化到期、磁盘通知和托盘命令。文件监听回调不读盘。
+//! 设计约定：UI 显隐不停止任务。读秒由视图采样，只将状态变化和一次性反馈投递给主线程。
 use crate::settings::Preferences;
 use crate::{app::action::Action, config, mock::session::Session};
 use isola_core::services::AppServices;

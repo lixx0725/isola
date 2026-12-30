@@ -1,4 +1,5 @@
 //! 本地业务时间可冻结，真实单调时间仅用于界面过渡和交互。
+//! 设计约定：同一帧只采样一次。业务 elapsed 只在相同时间线内可比；弹层、抖动和手势继续用真实时间。
 use jiff::ZonedDateTime;
 use std::time::{Duration, Instant};
 

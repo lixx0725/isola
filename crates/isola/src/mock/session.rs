@@ -1,4 +1,5 @@
 //! 进程间传递完整模拟快照。合并多次唤醒时，接收者仍能读到最终时间。
+//! 设计约定：模拟仅属于当前运行会话。会话更换后旧通知不能跨时间线作用于真实任务。
 use crate::files::{lock_file, write};
 use isola_core::services::time::{Clock, MockClock};
 use std::{

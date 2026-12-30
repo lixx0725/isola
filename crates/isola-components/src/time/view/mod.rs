@@ -1,10 +1,11 @@
 //! Time 拥有常驻读数与导航。页面只借用本次展示所需的状态。
+//! 设计约定：页签顺序只用于导航，不能用作展示身份。倒计时页和附属项共用同一个业务快照。
 use super::{
     Readout, Tab, Time,
     features::timer::{Action, State, view::TimerView},
 };
 use isola_core::component::{Component, ComponentContext, ComponentDescriptor, ComponentId};
-use isola_ui::components::{Compact, Panel, Preview, View};
+use isola_ui::components::{Compact, Focus, Panel, Preview, View};
 use std::{cell::Cell, rc::Rc};
 mod compact;
 mod panel;
@@ -57,12 +58,7 @@ impl<P: AsRef<Time>> Component<P> for TimeComponent {
         self.timer
             .configure(&prefs.timer, cx.services.time().frozen);
         self.pages = prefs.pages().collect();
-        if !self.pages.contains(&self.selected.get())
-            && !(self.selected.get() == Tab::Timer && self.timer.visible())
-        {
-            self.selected
-                .set(self.pages.first().copied().unwrap_or(Tab::Clock));
-        }
+        // 保留当前页身份供外壳检查。下一次打开时 select 会根据入口重新定位。
     }
     fn deactivate(&mut self) {
         self.pages.clear();
@@ -79,6 +75,27 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
     }
     fn accessory(&self, index: usize) -> Option<(&'static str, &dyn Compact)> {
         (index == 0 && self.timer.visible()).then_some(("timer", &self.timer))
+    }
+    fn focus(&self, source: Option<&str>) -> Option<&dyn Focus> {
+        match source {
+            None => Some(self),
+            Some("timer") if self.timer.visible() => Some(&self.timer),
+            _ => None,
+        }
+    }
+    fn outline(
+        &self,
+        source: Option<&str>,
+        cx: &isola_ui::components::RenderContext<'_>,
+    ) -> isola_core::presentation::Outline {
+        if source == Some("timer") {
+            self.timer.outline(cx)
+        } else {
+            isola_core::presentation::Outline::Inherit
+        }
+    }
+    fn keep_panel(&self) -> bool {
+        super::page_available(self.selected.get(), &self.pages, self.timer.visible())
     }
     fn preview(&self, source: Option<&str>) -> Option<&dyn Preview> {
         (source == Some("timer") && self.timer.visible()).then_some(&self.timer as &dyn Preview)
@@ -99,7 +116,7 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
             },
         );
     }
-    fn key(&self, event: &gpui::KeyDownEvent, frozen: bool) -> bool {
+    fn key(&self, event: isola_core::input::Edit, frozen: bool) -> bool {
         self.selected.get() == Tab::Timer && self.timer.key(event, frozen)
     }
 }
