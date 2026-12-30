@@ -190,6 +190,10 @@ impl<P: Appearance> Render for Island<P> {
                         .w(px(width))
                         .h(px(height))
                         .rounded(px(diameter / 2.))
+                        .shadow(vec![
+                            gpui::BoxShadow::new(px(0.), px(1.), rgba(0x00000030).into())
+                                .blur_radius(px(1.5)),
+                        ])
                         .bg(rgb(self.theme.surface))
                         .overflow_hidden()
                         .opacity(alpha)

@@ -7,3 +7,7 @@ mod tab_bar;
 pub use tab_bar::*;
 mod segments;
 pub use segments::*;
+mod scroll;
+pub use scroll::RowScroll;
+mod text;
+pub use text::TextField;

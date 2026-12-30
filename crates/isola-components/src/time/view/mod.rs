@@ -22,6 +22,8 @@ pub(crate) struct TimeComponent {
     pages: Vec<Tab>,
     /// 页签事件仅修改本地导航。
     selected: Rc<Cell<Tab>>,
+    /// 页签内容独立计时，跨三页和相邻页的位移保持一致。
+    entrance: Rc<Cell<Option<(std::time::Instant, f32)>>>,
     /// 记录可反向的导航位置，业务状态不随过渡重建。
     transition: Rc<std::cell::RefCell<isola_ui::Tween>>,
     /// 倒计时的展示与输入。
@@ -59,6 +61,7 @@ impl TimeComponent {
             toggle: Rc::new(toggle),
             pages: vec![],
             selected: Rc::new(Cell::new(Tab::Clock)),
+            entrance: Default::default(),
             transition: Rc::new(std::cell::RefCell::new(isola_ui::Tween::new(0.))),
             timer: TimerView::new(state, send),
         }
@@ -83,6 +86,8 @@ impl<P: AsRef<Time>> Component<P> for TimeComponent {
             isola_ui::motion::RESIZE_MS,
             std::time::Instant::now(),
         );
+        self.watch.reconcile();
+        self.alarms.reconcile();
         self.show_alarm = prefs.alarm.enabled && !cx.services.time().frozen;
         if !self.show_alarm {
             self.alarms.reset();
@@ -132,7 +137,7 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
         .map(|(_, k, v)| (k, v))
     }
     fn takeover(&self, source: Option<&str>) -> bool {
-        source == Some("alarm") && self.show_alarm && self.alarms.visible()
+        source == Some("alarm") && self.show_alarm && self.alarms.ringing()
     }
     fn focus(&self, source: Option<&str>) -> Option<&dyn Focus> {
         match source {
@@ -183,6 +188,13 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
         });
         self.reset_indicator();
     }
+    fn text_field(&self) -> Option<isola_ui::controls::TextField> {
+        if self.selected.get() == Tab::Alarm && self.alarms.editing() {
+            self.alarms.field()
+        } else {
+            None
+        }
+    }
     fn key(&self, event: isola_core::input::Edit, frozen: bool) -> bool {
         // 编辑器先消费方向键与 Tab，未编辑时方向键才交给页签。
         if self.selected.get() == Tab::Alarm && !frozen && self.alarms.key(event) {
@@ -197,6 +209,12 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
         let Some(target) = isola_ui::input::navigate(event, i, self.pages.len()) else {
             return false;
         };
+        if i != target {
+            self.entrance.set(Some((
+                std::time::Instant::now(),
+                if target > i { 1. } else { -1. },
+            )));
+        }
         self.selected.set(self.pages[target]);
         self.transition.borrow_mut().target(
             target as f32,

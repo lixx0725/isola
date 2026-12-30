@@ -105,8 +105,10 @@ pub(crate) fn start(
                 tracing::warn!(target:"config","File watcher unavailable");
             }
             let mut dirty = Some(std::time::Instant::now());
-            let mut alarms =
-                super::alarms::Store::open(&path.with_file_name("alarms.sqlite3")).ok();
+            let file = path.with_file_name("isola.db");
+            let mut alarms = super::alarms::Store::open(&file).ok();
+            let mut saved = false;
+            let mut upcoming = None;
             let mut publish = true;
             let mut resuming = true;
             let mut watch_state = stopwatch::Watch::default();
@@ -139,7 +141,14 @@ pub(crate) fn start(
                             {
                                 strength = n;
                             }
-                            wait_alarm = db.wait(local.timestamp().as_millisecond());
+                            let ms = local.timestamp().as_millisecond();
+                            let lead = isola_components::time::seconds(&last.time.alarm.advance)
+                                .unwrap_or_default() as i64
+                                * 1000;
+                            let (next, boundary) = db.announcement(ms, lead);
+                            publish |= next != upcoming;
+                            upcoming = next;
+                            wait_alarm = db.wait(ms).into_iter().chain(boundary).min();
                         }
                         Err(_) => {
                             alarms = None;
@@ -151,7 +160,11 @@ pub(crate) fn start(
                     let data = if !enabled {
                         alarm::Snapshot::default()
                     } else if let Some(db) = &alarms {
-                        db.snapshot(last.notification.enabled)
+                        alarm::Snapshot {
+                            upcoming,
+                            saved,
+                            ..db.snapshot(last.notification.enabled)
+                        }
                     } else {
                         alarm::Snapshot {
                             failed: true,
@@ -162,6 +175,7 @@ pub(crate) fn start(
                         break;
                     }
                     publish = false;
+                    saved = false;
                 }
                 let (update, wait) = timer.poll(&last, &real, &active, now);
                 if let Some(update) = update
@@ -202,6 +216,11 @@ pub(crate) fn start(
                         continue;
                     }
                     Signal::Alarm(action) => {
+                        if matches!(action, alarm::Action::Retry) {
+                            alarms = super::alarms::Store::open(&file).ok();
+                            publish = true;
+                            continue;
+                        }
                         if enabled
                             && !sources.current().time().frozen
                             && let Some(db) = alarms.as_mut()
@@ -212,7 +231,9 @@ pub(crate) fn start(
                                 .with_zone(last.system.time.zone().ok().flatten())
                                 .time()
                                 .now;
+                            saved = matches!(action, alarm::Action::Save(..));
                             if db.apply(action, &local).is_err() {
+                                saved = false;
                                 alarms = None;
                             }
                             publish = true;

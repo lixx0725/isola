@@ -41,6 +41,8 @@ impl Rule {
 /// 宿主持有的持久记录。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alarm {
+    /// 用户输入的简短说明。
+    pub label: String,
     /// 数据库稳定主键。
     pub id: i64,
     /// 本地时间规则。
@@ -53,10 +55,14 @@ pub struct Alarm {
     pub snoozed: bool,
 }
 /// 数据库更新只由宿主执行。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Action {
     /// 无主键时创建，编辑后重新启用。
-    Save(Option<i64>, Rule),
+    Save(Option<i64>, Rule, String),
+    /// 仅跳过预告中这一期，过期点击不能跳过下一期。
+    Skip(i64, i64),
+    /// 重新打开数据库。
+    Retry,
     /// 设置启用状态。
     Enable(i64, bool),
     /// 删除指定记录。
@@ -69,6 +75,10 @@ pub enum Action {
 /// 数据不可用时，仍允许其他时间功能运行。
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    /// 本次发布对应一次成功的编辑提交。
+    pub saved: bool,
+    /// 处于预告期内的最早记录。
+    pub upcoming: Option<i64>,
     /// 按时间排序的所有闹钟。
     pub rows: Vec<Alarm>,
     /// 失败时展示明确状态，不伪造保存成功。

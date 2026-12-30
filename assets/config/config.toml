@@ -10,6 +10,7 @@ tabs = ["clock", "alarm", "timer", "stopwatch"]
 enabled = true
 
 [time.alarm]
+advance = "5m"
 enabled = true
 
 [time.stopwatch]

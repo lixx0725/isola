@@ -177,6 +177,9 @@ impl Time {
         {
             reject(Self::TABS);
         }
+        if self.alarm.advance != "0s" && !matches!(seconds(&self.alarm.advance), Some(1..=3600)) {
+            reject(Alarm::ADVANCE);
+        }
         if seconds(&self.timer.default).is_none() {
             reject(Timer::DEFAULT);
         }
@@ -211,13 +214,19 @@ impl Time {
 #[settings(path = "time.alarm")]
 #[serde(default, deny_unknown_fields)]
 pub struct Alarm {
+    /// 到点前显示附属预告，0s 关闭。
+    #[setting(cli,title="提前预告",editor=Editor::Text)]
+    pub advance: String,
     /// 启用闹钟。
     #[setting(cli,title="启用闹钟",editor=Editor::Toggle)]
     pub enabled: bool,
 }
 impl Default for Alarm {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            advance: "5m".into(),
+        }
     }
 }
 
@@ -233,5 +242,20 @@ pub struct Stopwatch {
 impl Default for Stopwatch {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+#[test]
+fn advance_is_bounded_and_optional() {
+    let mut t = Time::default();
+    for (s, valid) in [
+        ("0s", true),
+        ("5m", true),
+        ("1h", true),
+        ("61m", false),
+        ("0.5s", false),
+        ("-1m", false),
+    ] {
+        t.alarm.advance = s.into();
+        assert_eq!(t.issues().is_empty(), valid, "{s}");
     }
 }

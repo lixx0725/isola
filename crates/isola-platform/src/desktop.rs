@@ -304,6 +304,25 @@ fn clock_icon() -> Result<Icon, tray_icon::BadIcon> {
     Icon::from_rgba(pixels, 32, 32)
 }
 
+/// 隐藏创建不经过 GPUI 的激活定位流程，显示前明确提交物理坐标和尺寸。
+pub fn place_window(window: WindowHandle<'_>, x: i32, y: i32, width: i32, height: i32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    let RawWindowHandle::Win32(handle) = window.as_raw() else {
+        return false;
+    };
+    // SAFETY: 窗口借用有效，不改变层序和焦点。
+    unsafe {
+        SetWindowPos(
+            handle.hwnd.get() as _,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        ) != 0
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

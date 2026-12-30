@@ -122,7 +122,18 @@ pub fn run(
             // 首次显示与托盘恢复都必须先裁剪，失败时不能暴露整块透明窗口。
             if !matches!(
                 handle.update(cx, |view, w, cx| {
-                    if !view.prepare_show(w) {
+                    let physical =
+                        |n: gpui::Pixels| (f32::from(n) * w.scale_factor()).round() as i32;
+                    if !HasWindowHandle::window_handle(w).is_ok_and(|h| {
+                        isola_platform::place_window(
+                            h,
+                            physical(origin.x),
+                            physical(origin.y),
+                            physical(extent.width),
+                            physical(extent.height),
+                        )
+                    }) || !view.prepare_show(w)
+                    {
                         return false;
                     }
                     let shown = HasWindowHandle::window_handle(w)

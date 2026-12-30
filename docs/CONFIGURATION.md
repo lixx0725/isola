@@ -9,6 +9,7 @@
 | time.tabs | 无 | ["clock","alarm","timer","stopwatch"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
 | time.clock.enabled | 无 | true | 独立开关，关闭后仍可切换毫秒 |
 | time.alarm.enabled | 无 | true | 关闭时保留计划，重新启用跳过已错过的发生 |
+| time.alarm.advance | 无 | "5m" | 预告提前量，1 秒至 1 小时的整秒时长，0s 关闭预告 |
 | time.stopwatch.enabled | 无 | true | 禁用释放读数和计次 |
 | appearance.progress | 无 | true | 统一控制任务外圈，关闭不影响业务 |
 | time.timer.enabled | 无 | true | 关闭同时释放任务和临时读数 |

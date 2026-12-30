@@ -326,7 +326,7 @@ impl Panel for TimerView {
             State::Running { .. } => "计时中",
             State::Paused { .. } => "已暂停",
             State::Completed(_) => "已完成",
-            State::Idle => "倒计时",
+            State::Idle => "",
         };
         let body = div()
             .size_full()
@@ -355,7 +355,7 @@ impl Panel for TimerView {
             });
             let header = Header::default()
                 .left(title)
-                .right(reset)
+                .right(reset.bg(rgb(cx.theme.control)))
                 .render()
                 .caption(cx.theme);
             PanelTemplate::new(

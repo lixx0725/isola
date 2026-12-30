@@ -363,7 +363,10 @@ impl<P: Appearance> Island<P> {
             return;
         }
         let body = crate::layout::body_region(WIDTH, PAD, width, self.height);
-        let below = self.popup.map_or([0.; 5], |p| p.bounds(self.height));
+        let below = self.popup.map_or([0.; 5], |p| {
+            let [x, y, w, h, d] = p.bounds(self.height);
+            [x - 6., y - 6., w + 12., h + 12., d + 12.]
+        });
         let boxes = [body, below];
         if (self.clip)(
             window,

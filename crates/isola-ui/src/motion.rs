@@ -96,3 +96,14 @@ fn only_live_visible_motion_requests_frames() {
         assert_eq!(progress_refresh(args.0, args.1, args.2), Refresh::Idle);
     }
 }
+/// 页签内容的短距离入场。方向由导航意图决定，位移不随跨越页数增加。
+pub fn page_entry(elapsed: std::time::Duration, direction: f32) -> (f32, f32) {
+    let remaining = (1. - elapsed.as_secs_f32() / 0.16).clamp(0., 1.).powi(3);
+    (direction.signum() * 7. * remaining, 1. - 0.52 * remaining)
+}
+#[test]
+fn page_entry_finishes_before_indicator() {
+    use std::time::Duration;
+    assert_eq!(page_entry(Duration::ZERO, -1.).0, -7.);
+    assert_eq!(page_entry(Duration::from_millis(160), 1.), (0., 1.));
+}

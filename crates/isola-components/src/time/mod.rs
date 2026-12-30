@@ -1,8 +1,8 @@
 //! 时间组件只消费共享时间服务，不拥有系统时钟。
 mod config;
 pub mod features;
-pub use config::Tab;
 pub use config::Time;
+pub use config::{Tab, seconds};
 mod readout;
 pub use readout::Readout;
 #[cfg(windows)]

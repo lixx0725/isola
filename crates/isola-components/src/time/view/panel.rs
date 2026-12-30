@@ -18,6 +18,7 @@ impl TimeComponent {
             .iter()
             .position(|v| *v == self.selected.get())
             .unwrap_or_default();
+        self.entrance.set(None);
         self.transition.replace(Tween::new(i as f32));
     }
 }
@@ -26,9 +27,9 @@ impl Panel for TimeComponent {
         if cx.animate && self.transition.borrow().sample(cx.frame.ui_now).1 {
             Refresh::Frame
         } else if self.selected.get() == Tab::Stopwatch {
-            self.watch.detail_refresh(cx)
+            self.watch.panel_refresh(cx)
         } else if self.selected.get() == Tab::Alarm {
-            Refresh::Idle
+            self.alarms.scroll.refresh(cx.frame.ui_now)
         } else if self.selected.get() == Tab::Timer {
             self.timer.refresh(cx)
         } else {
@@ -44,6 +45,9 @@ impl Panel for TimeComponent {
             Tab::Stopwatch => self.watch.render_panel(cx),
         };
 
+        if page == Tab::Alarm && self.alarms.editing() {
+            return body;
+        }
         if self.pages.len() > 1
             && let Some(i) = self.pages.iter().position(|t| *t == page)
         {
@@ -51,6 +55,7 @@ impl Panel for TimeComponent {
             let selected = self.selected.clone();
             let indicator = self.transition.clone();
             let animate = cx.animate;
+            let entrance = self.entrance.clone();
             let (position, moving) = indicator.borrow().sample(cx.frame.ui_now);
             let labels = pages
                 .iter()
@@ -73,6 +78,10 @@ impl Panel for TimeComponent {
                 if animate { position } else { i as f32 },
                 move |index| {
                     if selected.replace(pages[index]) != pages[index] {
+                        entrance.set(Some((
+                            std::time::Instant::now(),
+                            if index > i { 1. } else { -1. },
+                        )));
                         indicator.borrow_mut().target(
                             index as f32,
                             if animate {
@@ -85,16 +94,29 @@ impl Panel for TimeComponent {
                     }
                 },
             );
-            // 保留导航本身，只有新内容轻微淡入。
-            let opacity = if animate && moving {
-                1. - 0.25 * (position - i as f32).abs().min(1.)
+            // 只挂载当前页面，避免旧按钮和输入法在过渡中继续响应。
+            let (offset, opacity) = if animate
+                && moving
+                && let Some((start, direction)) = self.entrance.get()
+            {
+                isola_ui::motion::page_entry(
+                    cx.frame.ui_now.saturating_duration_since(start),
+                    direction,
+                )
             } else {
-                1.
+                (0., 1.)
             };
-            return PanelTemplate::new(div().size_full().opacity(opacity).child(body))
-                .footer(bar)
-                .render()
-                .into_any_element();
+            return PanelTemplate::new(
+                div()
+                    .relative()
+                    .size_full()
+                    .left(gpui::px(offset))
+                    .opacity(opacity)
+                    .child(body),
+            )
+            .footer(bar)
+            .render()
+            .into_any_element();
         }
         PanelTemplate::new(body).render().into_any_element()
     }

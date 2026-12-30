@@ -27,7 +27,7 @@
 | 契约 | 当前边界 | 后续接入时必须满足 |
 |---|---|---|
 | Activation、Presence、Residency | 纯类型和独立释放逻辑，尚未接入完整布局 | P3 单行 Launcher 由中键或快捷键打开。零命中区域需额外恢复入口。P4 逐项释放临时调用、活动、交互、聚焦与常驻原因 |
-| FocusState::suspend / resume | 有状态测试，尚无闹钟 UI | 接管结束重新验证目标。普通消息不挂起 Focus。多实例前给同名项增加任务轮次，防止旧回调指向重开任务 |
+| FocusState::suspend / resume | 闹钟到点接管，预告不接管 | 接管结束重新验证目标。普通消息不挂起 Focus。多实例前给同名项增加任务轮次，防止旧回调指向重开任务 |
 | Detached、MessageIndicator | 有分离层优先顺序及入口状态，未接真实消息 | P5 最右侧白色呼吸灯独立命中。编辑、阅读优先，分离卡片只展示仍有效的最新消息。先合成消息，再验证真实来源能力 |
 | Outline、View::outline | island/render.rs 选择可见项并绘制唯一外圈 | 普通布局取首个明确声明，聚焦只读当前目标。组件提供进度，不重复描边 |
 | 输入映射与设置 | 已接时间编辑与点击判定 | P2.1 接局部、全局快捷键冲突和 keymap.toml。P2.2 先限定主窗口关闭条件再加入设置窗口 |
@@ -49,4 +49,4 @@
 
 ## 第四批模块约定
 
-公共展示契约见 isola-ui/src/view.rs。控件按 buttons、choices、segments 和 tab_bar 分组。时钟刻度色、闹钟编辑器、秒表计次和倒计时预设归各自功能目录。跨功能确有复用再上移。accessory 先过滤再编号，缺少前一项不能截断后一项。强提醒通过 takeover 提供可见来源，普通通知和计次不调用它。
+公共展示契约见 isola-ui/src/view.rs。控件按 buttons、choices、segments、text、scroll 和 tab_bar 分组。时钟刻度色、闹钟编辑器、秒表计次和倒计时预设归各自功能目录。跨功能确有复用再上移。accessory 先过滤再编号，缺少前一项不能截断后一项。强提醒通过 takeover 提供可见来源，普通通知和计次不调用它。

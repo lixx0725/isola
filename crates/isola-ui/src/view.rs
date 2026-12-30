@@ -83,7 +83,11 @@ pub trait View<P>: Component<P> {
     fn has_panel(&self, _source: Option<&'static str>) -> bool {
         self.panel().is_some()
     }
-    /// 键盘优先交给打开的面板。返回 true 时外壳不再消费。
+    /// 有文字输入时优先路由到该字段，未激活时继续交给分段编辑。
+    fn text_field(&self) -> Option<crate::controls::TextField> {
+        None
+    }
+    /// 处理分段输入及导航。
     fn key(&self, _event: isola_core::input::Edit, _frozen: bool) -> bool {
         false
     }

@@ -19,6 +19,10 @@ const DAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 /// 只在闹钟页内持有输入状态。
 #[derive(Clone)]
 struct Draft {
+    /// 保存回执前禁止重复创建。
+    pending: Rc<Cell<bool>>,
+    /// 标签可使用系统输入法。
+    label: controls::TextField,
     /// 新闹钟没有主键。
     id: Option<i64>,
     /// 24 小时制时分。
@@ -31,6 +35,8 @@ impl Draft {
     fn new(row: Option<&Alarm>) -> Self {
         let n = row.map_or(420, |r| u32::from(r.rule.minute));
         Self {
+            pending: Default::default(),
+            label: controls::TextField::new(row.map_or("", |r| &r.label)),
             id: row.map(|r| r.id),
             digits: Rc::new(RefCell::new(Segments::new([n / 60, n % 60], [23, 59]))),
             days: Rc::new(Cell::new(row.map_or(0, |r| r.rule.days))),
@@ -45,11 +51,14 @@ impl Draft {
                 minute: (h * 60 + m) as u16,
                 days: self.days.get(),
             },
+            self.label.value(),
         )
     }
 }
 /// 响铃和列表共同使用真实快照。
 pub struct Alarms {
+    /// 列表位置与时间页签独立。
+    pub scroll: controls::RowScroll,
     /// 宿主发布的所有规则。
     data: Rc<RefCell<Snapshot>>,
     /// 编辑页关闭时丢弃。
@@ -61,6 +70,7 @@ impl Alarms {
     /// 不在构造期间读取磁盘。
     pub fn new(data: Rc<RefCell<Snapshot>>, send: impl Fn(Action) + 'static) -> Self {
         Self {
+            scroll: Default::default(),
             data,
             draft: Default::default(),
             send: Rc::new(send),
@@ -72,7 +82,39 @@ impl Alarms {
     }
     /// 关闭全局提醒只在列表保留待处理状态。
     pub fn visible(&self) -> bool {
+        let data = self.data.borrow();
+        data.notify && (self.first().is_some() || data.upcoming.is_some())
+    }
+    /// 预告不抢占正在使用的聚焦视图。
+    pub fn ringing(&self) -> bool {
         self.data.borrow().notify && self.first().is_some()
+    }
+    /// 编辑期间隐藏底部导航。
+    pub fn editing(&self) -> bool {
+        self.draft.borrow().is_some() && self.first().is_none() && !self.data.borrow().failed
+    }
+    /// 文字优先接收平台事件。
+    pub fn field(&self) -> Option<controls::TextField> {
+        self.draft.borrow().as_ref().map(|d| d.label.clone())
+    }
+    /// 仅持久化成功后退出编辑。
+    pub fn reconcile(&self) {
+        let mut data = self.data.borrow_mut();
+        if std::mem::take(&mut data.saved) {
+            self.reset();
+        } else if data.failed
+            && let Some(d) = self.draft.borrow().as_ref()
+        {
+            d.pending.set(false);
+        }
+    }
+    /// 预告与到点提醒独立。
+    fn upcoming(&self) -> Option<Alarm> {
+        let data = self.data.borrow();
+        data.rows
+            .iter()
+            .find(|r| Some(r.id) == data.upcoming)
+            .cloned()
     }
     /// 停用时释放草稿。
     pub fn reset(&self) {
@@ -86,13 +128,22 @@ impl Alarms {
         let Some(d) = self.draft.borrow().clone() else {
             return false;
         };
+        if d.pending.get() {
+            return true;
+        }
         if d.digits.borrow_mut().handle(event) {
             return true;
         }
         match event {
-            Edit::Confirm => (self.send)(d.save()),
+            Edit::Confirm => {
+                if !d.label.composing() {
+                    d.pending.set(true);
+                    (self.send)(d.save())
+                }
+                return true;
+            }
             Edit::Cancel => {}
-            _ => return false,
+            _ => return true,
         }
         self.reset();
         true
@@ -126,53 +177,126 @@ impl Alarms {
     /// 编辑时可多选星期，取消全部即恢复单次。
     fn editor(&self, d: Draft, cx: &RenderContext<'_>) -> AnyElement {
         let close = self.draft.clone();
-        let done = close.clone();
-        let days = d.days.clone();
-        let mask = days.get();
+        let mask = d.days.get();
         let send = self.send.clone();
-        let row = controls::choice_group(
-            "alarm-days",
+        let save = d.clone();
+        let header = isola_ui::templates::Header::default()
+            .left(
+                controls::pill(
+                    "back",
+                    cx.theme,
+                    Pill {
+                        disabled: d.pending.get(),
+                        ..Default::default()
+                    },
+                    move || {
+                        close.take();
+                    },
+                )
+                .child("取消"),
+            )
+            .center(div().caption(cx.theme).child(repeat(mask)))
+            .right(
+                controls::pill(
+                    "save",
+                    cx.theme,
+                    Pill {
+                        primary: true,
+                        disabled: d.pending.get() || d.label.composing(),
+                        ..Default::default()
+                    },
+                    move || {
+                        if !save.pending.replace(true) {
+                            send(save.save())
+                        }
+                    },
+                )
+                .child("保存"),
+            )
+            .render();
+        let presets = [("仅一次", 0), ("每天", 127), ("工作日", 31), ("休息日", 96)];
+        let days = d.days.clone();
+        let choices = controls::choice_group(
+            "alarm-presets",
             cx.theme,
-            DAYS.iter()
-                .enumerate()
-                .map(|(i, v)| (i, mask & (1 << i) != 0, div().text_size(px(12.)).child(*v))),
-            move |i| days.set(days.get() ^ (1 << i)),
+            presets.into_iter().enumerate().map(|(i, (name, v))| {
+                (
+                    i,
+                    mask == v,
+                    div().line_height(px(23.)).text_size(px(11.)).child(name),
+                )
+            }),
+            move |i| days.set(presets[i].1),
         );
+        let days = d.days.clone();
+        let week = div()
+            .flex()
+            .justify_between()
+            .children(DAYS.iter().enumerate().map(|(i, name)| {
+                let days = days.clone();
+                let on = mask & (1 << i) != 0;
+                controls::button(("weekday", i), move || days.set(days.get() ^ (1 << i)))
+                    .size(px(29.))
+                    .rounded_full()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .bg(rgb(if on {
+                        cx.theme.accent
+                    } else {
+                        cx.theme.control
+                    }))
+                    .text_color(rgb(if on {
+                        cx.theme.surface
+                    } else {
+                        cx.theme.secondary
+                    }))
+                    .child(*name)
+            }));
+        let blur = d.label.clone();
+        let digits = d.digits.clone();
+        let remove = self.send.clone();
+        let close = self.draft.clone();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .justify_center()
-            .items_center()
-            .gap(px(6.))
-            .child(controls::time_segments("alarm-time", &d.digits, cx.theme))
-            .child(div().caption(cx.theme).child(repeat(mask)))
-            .child(div().w(px(256.)).child(row))
+            .justify_between()
+            .px(px(17.))
+            .py(px(11.))
+            .child(header)
+            .child(
+                controls::time_segments("alarm-time", &d.digits, cx.theme)
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| blur.blur()),
+            )
+            .child(choices)
+            .child(week)
             .child(
                 div()
                     .flex()
-                    .gap(px(10.))
-                    .child(
-                        controls::pill("back", cx.theme, Pill::default(), move || {
-                            close.take();
-                        })
-                        .child("取消"),
-                    )
-                    .child(
+                    .items_center()
+                    .gap(px(8.))
+                    .child(d.label.render(cx.theme, "标签").on_mouse_down(
+                        gpui::MouseButton::Left,
+                        move |_, _, _| {
+                            digits.borrow_mut().handle(Edit::Cancel);
+                        },
+                    ))
+                    .children(d.id.map(|id| {
                         controls::pill(
-                            "save",
+                            "delete-alarm",
                             cx.theme,
                             Pill {
-                                primary: true,
+                                disabled: d.pending.get(),
                                 ..Default::default()
                             },
                             move || {
-                                send(d.save());
-                                done.take();
+                                remove(Action::Delete(id));
+                                close.take();
                             },
                         )
-                        .child("保存"),
-                    ),
+                        .text_color(rgb(0xff8585))
+                        .child("×")
+                    })),
             )
             .into_any_element()
     }
@@ -180,9 +304,10 @@ impl Alarms {
 /// 列表展示实际重复日。
 fn repeat(days: u8) -> String {
     match days {
-        0 => "单次".into(),
+        0 => "仅一次".into(),
         127 => "每天".into(),
-        31 => "周一至周五".into(),
+        31 => "工作日".into(),
+        96 => "休息日".into(),
         _ => format!(
             "周{}",
             DAYS.iter()
@@ -197,36 +322,85 @@ impl Compact for Alarms {
     fn measure(&self, _: &gpui::Window, _: &Theme) -> f32 {
         122.
     }
-    fn refresh(&self, _: &RenderContext<'_>) -> Refresh {
-        Refresh::Idle
+    fn refresh(&self, cx: &RenderContext<'_>) -> Refresh {
+        if self.upcoming().is_some() {
+            Refresh::After(std::time::Duration::from_millis(
+                1000 - cx.now().timestamp().as_millisecond().rem_euclid(1000) as u64,
+            ))
+        } else {
+            Refresh::Idle
+        }
     }
     fn render_compact(&self, cx: &RenderContext<'_>) -> AnyElement {
+        let mut color = cx.theme.accent;
+        let text = if let Some(r) = self.first() {
+            let count = self.data.borrow().rows.iter().filter(|r| r.ringing).count();
+            if count > 1 {
+                format!("闹钟 {} +{}", r.rule.label(), count - 1)
+            } else {
+                format!("闹钟  {}", r.rule.label())
+            }
+        } else if let Some(r) = self.upcoming() {
+            let left = r.due.unwrap_or_default() - cx.now().timestamp().as_second();
+            if left > 60 {
+                color = cx.theme.secondary;
+            }
+            if left <= 10 {
+                format!("{} 秒后提醒", left.max(0))
+            } else {
+                format!("即将  {}", r.rule.label())
+            }
+        } else {
+            String::new()
+        };
         div()
-            .text_color(rgb(cx.theme.accent))
+            .text_color(rgb(color))
             .text_size(px(13.))
-            .child(
-                self.first()
-                    .map_or(String::new(), |r| format!("闹钟  {}", r.rule.label())),
-            )
+            .child(text)
             .into_any_element()
     }
 }
 impl Preview for Alarms {
     fn render_preview(&self, cx: &RenderContext<'_>) -> AnyElement {
-        isola_ui::templates::centered(div().children(self.first().map(|r| self.actions(cx, r.id))))
-            .into_any_element()
+        let mut row = div().flex().items_center().gap(px(7.));
+        if let Some(r) = self.first() {
+            row = row.child(self.actions(cx, r.id));
+        } else if let Some(r) = self.upcoming()
+            && let Some(due) = r.due
+        {
+            let send = self.send.clone();
+            row = row
+                .child(div().text_size(px(11.)).child(if r.label.is_empty() {
+                    r.rule.label()
+                } else {
+                    r.label.chars().take(6).collect()
+                }))
+                .child(
+                    controls::pill("skip", cx.theme, Pill::default(), move || {
+                        send(Action::Skip(r.id, due))
+                    })
+                    .child("跳过本次"),
+                );
+        }
+        isola_ui::templates::centered(row).into_any_element()
     }
 }
 impl Panel for Alarms {
     fn render_panel(&self, cx: &RenderContext<'_>) -> AnyElement {
         let data = self.data.borrow();
-        if data.failed || !cx.ticking() {
-            return isola_ui::templates::centered(if data.failed {
-                "闹钟存储不可用"
-            } else {
-                "模拟中 · 真实闹钟只在后台运行"
-            })
+        if data.failed {
+            let send = self.send.clone();
+            return isola_ui::templates::centered(
+                controls::pill("retry", cx.theme, Pill::default(), move || {
+                    send(Action::Retry)
+                })
+                .child("存储不可用 · 重试"),
+            )
             .into_any_element();
+        }
+        if !cx.ticking() {
+            return isola_ui::templates::centered("模拟中 · 真实闹钟只在后台运行")
+                .into_any_element();
         }
         if let Some(r) = self.first() {
             return isola_ui::templates::centered(
@@ -235,7 +409,11 @@ impl Panel for Alarms {
                     .flex_col()
                     .items_center()
                     .gap(px(10.))
-                    .child("闹钟提醒")
+                    .child(div().caption(cx.theme).child(if r.label.is_empty() {
+                        "到时间了".into()
+                    } else {
+                        r.label.clone()
+                    }))
                     .child(div().headline(34.).child(r.rule.label()))
                     .child(self.actions(cx, r.id)),
             )
@@ -256,73 +434,89 @@ impl Panel for Alarms {
                     .strftime("下次 %m/%d %H:%M")
                     .to_string()
             })
-            .unwrap_or_else(|| "闹钟".into());
+            .unwrap_or_default();
         let header = isola_ui::templates::Header::default()
             .left(upcoming)
-            .right(controls::icon_button("new-alarm", "＋", move || {
-                draft.replace(Some(Draft::new(None)));
-            }))
+            .right(
+                controls::icon_button("new-alarm", "＋", move || {
+                    draft.replace(Some(Draft::new(None)));
+                })
+                .bg(rgb(cx.theme.control)),
+            )
             .render()
             .caption(cx.theme);
-        let mut list = div()
-            .id("alarms")
-            .size_full()
-            .overflow_y_scroll()
-            .text_size(px(12.));
-        if data.rows.is_empty() {
-            list = list.child(isola_ui::templates::centered("点击 ＋ 添加闹钟").caption(cx.theme));
-        }
-        for r in &data.rows {
-            let id = r.id;
-            let item = r.clone();
-            let draft = self.draft.clone();
-            let send = self.send.clone();
-            let delete = send.clone();
-            let on = r.due.is_some();
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(px(37.))
-                    .gap(px(7.))
-                    .child(
-                        div()
-                            .id(("edit", id as usize))
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .cursor_pointer()
-                            .child(div().text_size(px(18.)).child(r.rule.label()))
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(cx.theme.secondary))
-                                    .child(if r.snoozed {
-                                        "稍后提醒".into()
-                                    } else {
-                                        repeat(r.rule.days)
-                                    }),
-                            )
-                            .on_click(move |_, w, _| {
-                                draft.replace(Some(Draft::new(Some(&item))));
-                                w.refresh()
-                            }),
-                    )
-                    .child(
-                        controls::Switch::new(("enable", id as usize), "", f32::from(on))
-                            .render(move || send(Action::Enable(id, !on))),
-                    )
-                    .child(
-                        div()
-                            .id(("remove", id as usize))
-                            .cursor_pointer()
-                            .child("删除")
-                            .on_click(move |_, _, _| delete(Action::Delete(id))),
-                    ),
-            );
-        }
+        let list = if data.rows.is_empty() {
+            isola_ui::templates::centered("点击 ＋ 添加闹钟").caption(cx.theme)
+        } else {
+            self.scroll
+                .rows("alarms", data.rows.len(), 42., 118., cx.frame.ui_now, |i| {
+                    let r = &data.rows[i];
+                    let id = r.id;
+                    let item = r.clone();
+                    let draft = self.draft.clone();
+                    let send = self.send.clone();
+                    let delete = send.clone();
+                    let on = r.due.is_some();
+                    div()
+                        .group("alarm-row")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .pr(px(5.))
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .id(("edit", id as usize))
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(9.))
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .text_size(px(20.))
+                                        .opacity(if on { 1. } else { 0.48 })
+                                        .child(r.rule.label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .min_w_0()
+                                        .truncate()
+                                        .opacity(if on { 1. } else { 0.65 })
+                                        .text_color(rgb(cx.theme.secondary))
+                                        .child(if r.snoozed {
+                                            "稍后提醒".into()
+                                        } else {
+                                            format!("{}  {}", repeat(r.rule.days), r.label)
+                                        }),
+                                )
+                                .on_click(move |_, w, _| {
+                                    draft.replace(Some(Draft::new(Some(&item))));
+                                    w.refresh()
+                                }),
+                        )
+                        .child(
+                            controls::Switch::new(("enable", id as usize), "", f32::from(on))
+                                .render(move || send(Action::Enable(id, !on))),
+                        )
+                        .child(
+                            div()
+                                .id(("remove", id as usize))
+                                .cursor_pointer()
+                                .size(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(15.))
+                                .text_color(rgb(cx.theme.secondary))
+                                .opacity(0.)
+                                .group_hover("alarm-row", |s| s.opacity(1.))
+                                .child("×")
+                                .on_click(move |_, _, _| delete(Action::Delete(id))),
+                        )
+                })
+        };
         isola_ui::templates::PanelTemplate::new(list)
             .header(header)
             .render()

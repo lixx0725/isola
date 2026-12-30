@@ -1,6 +1,6 @@
 # Isola
 
-**第四批更新**　加入内存秒表和静默闹钟。新配置按时钟、闹钟、倒计时、秒表排列。已有配置保留原顺序，执行 `isola cfg time.tabs clock alarm timer stopwatch` 可显示四页。闹钟计划保存在配置旁的 alarms.sqlite3。详见[时间工具](docs/TIME.md)。
+**时间体验修订**　闹钟支持标签、提前预告和跳过本次，秒表分列显示每段和累计时间。新配置按时钟、闹钟、倒计时、秒表排列。已有配置保留原顺序，执行 `isola cfg time.tabs clock alarm timer stopwatch` 可显示四页。闹钟计划保存在配置旁的 isola.db。旧 alarms.sqlite3 保留且不导入，请重新添加闹钟。详见[时间工具](docs/TIME.md)。
 
 [产品设计基线](docs/PRODUCT.md) 汇总目标体验、待定问题和跨功能验收场景。当前可运行范围见下文。
 

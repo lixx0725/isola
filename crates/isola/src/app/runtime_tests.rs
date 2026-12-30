@@ -163,6 +163,7 @@ fn alarm_and_watch_publish_without_rendering() {
                 minute: 600,
                 days: 127,
             },
+            String::new(),
         )))
         .unwrap();
     worker

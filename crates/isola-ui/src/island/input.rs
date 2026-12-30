@@ -111,6 +111,15 @@ impl<P: Appearance> Island<P> {
     }
     /// 退出编辑、关闭弹出层、解除聚焦按顺序处理。
     pub(super) fn key(&mut self, e: &gpui::KeyDownEvent, w: &Window, cx: &mut Context<Self>) {
+        if let Some(field) = self
+            .opened
+            .and_then(|s| self.owner(s.origin))
+            .and_then(|v| v.text_field())
+            && field.key(e, cx)
+        {
+            cx.notify();
+            return;
+        }
         let mods = &e.keystroke.modifiers;
         if mods.control || mods.platform || mods.alt || mods.function {
             return;
