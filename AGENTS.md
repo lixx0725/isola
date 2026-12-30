@@ -2,10 +2,16 @@
 
 开工前读 README.md、docs/HANDOFF.md、docs/ARCHITECTURE.md 和 docs/ENGINEERING.md，再按任务查阅配置、UI、性能和计划。以工作区源码和用户最新决定为准，区分已实现与愿景。检查分支、提交和本地差异，不重置别人的改动。
 
+## 按任务定位
+
+- 产品范围看 docs/PRODUCT.md。新增组件、输入、Focus、Launcher 与通知先看 docs/COMPONENTS.md。ARCHITECTURE-REVIEW.md 是变更前的基点审查。
+- 修改交互时核对 UI.md、TIME.md 和相应 A 编号场景。时间线、调度和通知看 RUNTIME.md。验证方法看 ENGINEERING.md、PERFORMANCE.md。
+- 中文注释区分“设计约定”“预留设计”“实现限制”“性能约定”。预留处写明用途、未接入部分与验证条件。保留已确定但暂时没有消费者的契约，避免空实现和全局屏蔽警告。
+
 ## 产品与交付
 
 - 当前版本 0.0.1。用户明确升级前不改包版本、不打标签。Windows 单屏、Rust 2024、GPUI、静默视觉提示。本机 Maple Mono NF CN，不分发字体和节假日数据。
-- 讨论或评审不自动授权修改。用户要求后续代码交付同时提供 Isola.zip 和同步 GitHub，交付前核对远端最新提交，保留并发改动，不强推。归档 archive/pre-rebuild 保持不变。仅源码、单层 Isola/，从解压副本验证并核对 Git 树。排除编译产物、个人配置、数据库、密钥与日志。
+- 讨论或评审不自动授权修改。代码交付默认同步 GitHub，仅用户明确要求输出代码时附 Isola.zip，不提供补丁，交付前核对远端最新提交，保留并发改动，不强推。归档 archive/pre-rebuild 保持不变。仅源码、单层 Isola/，从解压副本验证并核对 Git 树。排除编译产物、个人配置、数据库、密钥与日志。
 - 配置与未来 SQLite 只支持最新结构，不写 migrate、旧格式解析和静默删库。若遇不兼容数据应保留并说明。天气接回后沿用当前用户的 Windows 普通凭据 Isola/QWeather/v1，不把秘密放入配置、日志或 ZIP。
 
 ## 工程要求

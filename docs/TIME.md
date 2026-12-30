@@ -15,7 +15,7 @@
 | isola/src/app/runtime.rs、desktop.rs | 消息等待、有效偏好、时间来源、业务快照和 GPUI 桥接 |
 | isola-ui/src/island/ | input.rs 路由输入，render.rs 排版与过渡，mod.rs 管理注册、裁剪和唤醒 |
 
-Component 可以没有 Compact，Feature 可以没有 Panel。当前 Feature 是模块约定。按需实现 Compact、Preview、Panel，通过父组件声明入口。聚焦由紧凑读数的 focus_color 声明，外壳负责显隐。任务可以没有视图。不要为了满足接口而返回空白占位。
+Component 可以没有 Compact，Feature 可以没有 Panel。当前 Feature 是模块约定。按需实现 Compact、Preview、Panel，通过父组件声明入口。聚焦按入口由 View::focus 返回独立 Focus，外壳校验资格、测量与互斥。任务可以没有视图。不要为了满足接口而返回空白占位。
 
 ## 注册与页面
 

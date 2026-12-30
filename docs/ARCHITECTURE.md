@@ -1,6 +1,6 @@
 # P1.2 工程导览
 
-时钟服务始终独立于时间组件。时钟与倒计时分工见 [TIME.md](TIME.md)。窗口按 View 按需借用 Compact、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
+时钟服务始终独立于时间组件。时钟与倒计时分工见 [TIME.md](TIME.md)。窗口按 View 按需借用 Compact、Focus、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
 
 | 位置 | 责任 |
 |---|---|
@@ -19,6 +19,10 @@
 | isola-components/src/lib.rs、time/ | 显式装配、时间配置、视图生命周期、紧凑内容和面板 |
 | isola-runtime/src/ | schedule、notice、message 与 Task 契约 |
 | isola-core/src/event.rs、services/network.rs | 公共事件、驻留原因、网络接口 |
+
+## 第一批展示契约
+
+[组件接入指南](COMPONENTS.md) 给出输入、聚焦、面板和任务的实际调用链。isola-core 的 presentation 保留展示身份、聚焦状态和区域策略，event 保存驻留语义，input 实现无平台依赖的分段编辑。isola-ui 适配 GPUI 事件，向组件借用当前形态。聚焦切换只重新布局，业务快照变化才需要重新协调组件。
 
 ## 组件路径
 
