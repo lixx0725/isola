@@ -18,7 +18,7 @@ impl Panel for TimeComponent {
         } else if self.selected.get() == Tab::Timer {
             self.timer.refresh(cx)
         } else {
-            Refresh::Idle
+            self.refresh(cx)
         }
     }
     fn render_panel(&self, cx: &RenderContext<'_>) -> AnyElement {
@@ -32,7 +32,7 @@ impl Panel for TimeComponent {
             1.
         };
         let body = match page {
-            Tab::Clock => clock::render(self.readout, self.toggle.clone(), cx),
+            Tab::Clock => clock::render(self.precision_at(cx).0, self.toggle.clone(), cx),
             Tab::Timer => self.timer.render_panel(cx),
         };
         let tabs = self.pages.len() > 1 && self.pages.contains(&page);

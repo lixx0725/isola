@@ -1,7 +1,7 @@
 //! 按真实时间采样。反向时从当前值开始，绝不按帧计数。
 use std::time::Instant;
 /// 单一逻辑量的缓动，调用者决定何时停止帧请求。
-pub(crate) struct Tween {
+pub struct Tween {
     /// 本段起点。
     from: f32,
     /// 最终值。
@@ -65,4 +65,26 @@ fn reversed_without_jump() {
         shake(start, start + Duration::from_millis(500), 3),
         (0., false)
     );
+}
+
+/// 外圈负责连续帧。读数和后台截止点在关闭动画时仍各自生效。
+pub(crate) fn progress_refresh(
+    running: bool,
+    animate: bool,
+    remaining: f32,
+) -> isola_core::component::Refresh {
+    use isola_core::component::Refresh;
+    if running && animate && remaining > 0. {
+        Refresh::Frame
+    } else {
+        Refresh::Idle
+    }
+}
+#[test]
+fn only_live_visible_motion_requests_frames() {
+    use isola_core::component::Refresh;
+    assert_eq!(progress_refresh(true, true, 0.8), Refresh::Frame);
+    for args in [(false, true, 0.8), (true, false, 0.8), (true, true, 0.)] {
+        assert_eq!(progress_refresh(args.0, args.1, args.2), Refresh::Idle);
+    }
 }

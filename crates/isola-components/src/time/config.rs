@@ -91,10 +91,8 @@ impl Default for Timer {
     fn default() -> Self {
         Self {
             enabled: true,
-            default: "10m".into(),
-            presets: ["5m", "10m", "15m", "25m", "30m", "1h"]
-                .map(String::from)
-                .to_vec(),
+            default: "5m".into(),
+            presets: ["1m", "5m", "10m", "25m"].map(String::from).to_vec(),
             notification: Completion::default(),
         }
     }

@@ -17,3 +17,5 @@ pub mod config;
 pub mod input;
 #[cfg(any(windows, test))]
 mod motion;
+#[cfg(windows)]
+pub use motion::Tween;

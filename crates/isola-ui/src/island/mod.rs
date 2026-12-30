@@ -50,15 +50,13 @@ pub struct Island<P: Appearance> {
     /// 托盘可见性。
     presented: bool,
     /// 取消旧任务后再调度新帧。
-    wake: Option<Task<()>>,
+    wake: Option<(Instant, Task<()>)>,
     /// 已生效的裁剪键，含宽度、缩放、分离层类型和主体高度。
     region: Option<(f32, f32, u8, f32)>,
     /// 面板以稳定组件身份关联，重排后不能误开相邻组件。
     opened: Option<PanelSession>,
-    /// 待确认单击。丢弃任务即可撤销尚未执行的打开操作。
-    pending: Option<(Target, Task<()>)>,
-    /// 通过宿主查询平台当前双击阈值，避免在 UI 内直接调用 Win32。
-    double_click: fn() -> std::time::Duration,
+    /// 只配对同一入口的点击，时间和距离由 GPUI 判定。
+    last_press: Option<Target>,
     /// 主体目标高度（逻辑像素），绘制与裁剪一起使用。
     height: f32,
     /// 双击后仅保留这一项。
@@ -90,7 +88,6 @@ impl<P: Appearance> Island<P> {
         prefs: P,
         components: ComponentRegistry<P, dyn View<P>>,
         services: AppServices,
-        double_click: fn() -> std::time::Duration,
         clip: Clip,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -98,7 +95,7 @@ impl<P: Appearance> Island<P> {
         let theme = Theme::new(cx, prefs.family());
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
-                view.pending = None;
+                view.last_press = None;
                 if view.opened.take().is_some() {
                     cx.notify();
                 }
@@ -107,8 +104,7 @@ impl<P: Appearance> Island<P> {
         .detach();
         let mut island = Self {
             opened: None,
-            pending: None,
-            double_click,
+            last_press: None,
             height: BAR,
             solo: FocusState::default(),
             preview: None,
@@ -181,15 +177,18 @@ impl<P: Appearance> Island<P> {
         {
             self.opened = None;
         }
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(id, _)| !self.visible(*id))
-        {
-            self.pending = None;
+        if self.last_press.is_some_and(|id| !self.visible(id)) {
+            self.last_press = None;
         }
-        self.hover = None;
-        self.preview = None;
+        // 暂停与继续只切换按钮。仍在悬停时保留摘要，已开始的离开计时照常运行。
+        if !self.prefs.preview_options().enabled
+            || self.preview.is_some_and(|id| {
+                !self.visible(id) || self.owner(id).and_then(|v| v.preview(id.source)).is_none()
+            })
+        {
+            self.hover = None;
+            self.preview = None;
+        }
         self.wake = None;
     }
     /// 面板按组件查找，不能从已裁剪的可见行反查。
@@ -254,9 +253,11 @@ impl<P: Appearance> Island<P> {
         let switched = self.services.time().frozen != services.time().frozen;
         self.services = services;
         if switched {
-            self.pending = None;
+            self.last_press = None;
             self.solo.clear();
             self.popup = None;
+            self.hover = None;
+            self.preview = None;
             self.opened = None;
             self.rebuild(window);
             cx.notify();
@@ -273,7 +274,7 @@ impl<P: Appearance> Island<P> {
     pub fn set_presented(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.presented = shown;
         if !shown {
-            self.pending = None;
+            self.last_press = None;
             self.hover = None;
             self.preview = None;
             self.popup = None;
@@ -292,7 +293,7 @@ impl<P: Appearance> Island<P> {
         if next.family() != self.prefs.family() {
             self.theme = Theme::new(cx, next.family());
         }
-        self.pending = None;
+        self.last_press = None;
         self.animate = next.animations();
         self.prefs = next;
         self.rebuild(window);
@@ -306,30 +307,16 @@ impl<P: Appearance> Island<P> {
         } else {
             self.clip_width.max(self.row.width)
         };
-        let kind = match self.popup {
-            None => 0,
-            Some(Popup::Preview(_)) => 1,
-            Some(_) => 2,
-        };
+        let kind = self
+            .popup
+            .map_or(0, |p| if matches!(p, Popup::Preview(_)) { 1 } else { 2 });
         let key = (width, window.scale_factor(), kind, self.height);
         if self.region == Some(key) {
             return;
         }
-        // 设计约定：扩展窗口不扩大收起状态的命中区域。
-        let boxes = [
-            [
-                (WIDTH - width) / 2. - 12.,
-                0.,
-                width + 24.,
-                PAD + self.height + 6.,
-                58.,
-            ],
-            if kind == 1 {
-                [(WIDTH - 252.) / 2., PAD + self.height + 6., 252., 50., 44.]
-            } else {
-                [(WIDTH - 320.) / 2., PAD + self.height + 6., 320., 202., 44.]
-            },
-        ];
+        let body = crate::layout::body_region(WIDTH, PAD, width, self.height);
+        let below = self.popup.map_or([0.; 5], |p| p.bounds(self.height));
+        let boxes = [body, below];
         if (self.clip)(
             window,
             &boxes[..if width == 0. {
@@ -351,19 +338,44 @@ impl<P: Appearance> Island<P> {
                 self.wake = None;
                 window.request_animation_frame();
             }
-            Refresh::After(delay) if self.wake.is_none() => {
+            Refresh::After(delay) => {
+                // 外圈停止或页签切换后，旧的晚唤醒不能吞掉新的早唤醒。
+                let deadline = Instant::now() + delay;
+                if self.wake.as_ref().is_some_and(|(due, _)| *due <= deadline) {
+                    return;
+                }
+
                 let timer = cx
                     .background_executor()
                     .timer(delay.max(std::time::Duration::from_millis(1)));
-                self.wake = Some(cx.spawn(async move |this, cx| {
-                    timer.await;
-                    let _ = this.update(cx, |s, cx| {
-                        s.wake = None;
-                        cx.notify();
-                    });
-                }));
+                self.wake = Some((
+                    deadline,
+                    cx.spawn(async move |this, cx| {
+                        timer.await;
+                        let _ = this.update(cx, |s, cx| {
+                            s.wake = None;
+                            cx.notify();
+                        });
+                    }),
+                ));
             }
-            Refresh::After(_) => {}
         }
+    }
+}
+
+impl Popup {
+    /// 绘制、命中和裁剪使用相同的逻辑像素边界，进出只改变透明度。
+    fn bounds(self, bar: f32) -> [f32; 5] {
+        let (width, height, diameter) = match self {
+            Self::Preview(_) => (180., 44., 44.),
+            Self::Panel(_) => (320., 202., 50.),
+        };
+        [
+            (WIDTH - width) / 2.,
+            PAD + bar + 6.,
+            width,
+            height,
+            diameter,
+        ]
     }
 }

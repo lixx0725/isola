@@ -107,7 +107,7 @@ pub fn detached(interacting: bool, notification: bool, preview: bool) -> Option<
     }
 }
 
-/// 外圈意图与聚焦资格相互独立。预留设计：由主岛根据当前视觉归属绘制一次。
+/// 外圈意图与聚焦资格相互独立。由主岛根据当前视觉归属绘制一次。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outline {
     /// 常驻项允许其他可见任务提供外圈。
@@ -118,6 +118,8 @@ pub enum Outline {
     Progress {
         /// 剩余比例，绘制时限制在零到一。
         remaining: f32,
+        /// 暂停用暗色；冻结模拟画面只停止推进，不改变业务色。
+        paused: bool,
         /// 任务是否正在计时。
         running: bool,
     },

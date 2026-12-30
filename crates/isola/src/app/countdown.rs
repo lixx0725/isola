@@ -86,7 +86,7 @@ impl Lane {
         let cfg = &p.time.timer.notification;
         if due {
             self.scheduler.cancel(KEY);
-            self.state = State::Completed(self.state.total());
+            self.state = State::Completed(self.state.initial());
             let mut policy = p.notice_policy(cfg.level);
             policy.enabled &= cfg.enabled && visible;
             policy.strength = policy.strength.min(match cfg.shake {
@@ -182,6 +182,27 @@ impl Countdown {
 mod tests {
     use super::*;
     use isola_core::services::AppServices;
+    #[test]
+    fn extend_replaces_previous_wakeup() {
+        let mut lane = Lane::default();
+        let mut t = AppServices::default().time();
+        lane.apply(Action::Start(15), &t);
+        lane.apply(Action::Extend, &t);
+        t.elapsed += Duration::from_secs(15);
+        let p = Preferences::default();
+        assert_eq!(
+            lane.poll(&p, &t, Instant::now(), true).1,
+            Some(Duration::from_secs(60))
+        );
+        lane.apply(Action::Pause, &t);
+        lane.apply(Action::Extend, &t);
+        assert_eq!(lane.poll(&p, &t, Instant::now(), true).1, None);
+        lane.apply(Action::Resume, &t);
+        assert_eq!(
+            lane.poll(&p, &t, Instant::now(), true).1,
+            Some(Duration::from_secs(120))
+        );
+    }
     #[test]
     fn hidden_tab_keeps_task_disable_releases_it() {
         let mut p = Preferences::default();

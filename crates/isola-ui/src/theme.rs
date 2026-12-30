@@ -14,6 +14,12 @@ pub struct Theme {
     pub secondary: u32,
     /// 强调刻度。
     pub accent: u32,
+    /// 计时结束的肯定反馈。
+    pub success: u32,
+    /// 次要按钮与预设的表面。
+    pub control: u32,
+    /// 高亮当前秒，区别于已经走过的刻度。
+    pub current_tick: u32,
     /// 面板底色。
     pub surface: u32,
 }
@@ -26,7 +32,10 @@ impl Theme {
             weight: FontWeight(500.),
             foreground: 0xf8f8fa,
             secondary: 0xaaaab0,
-            accent: 0xffb141,
+            accent: 0xff9f0a,
+            success: 0x70dabb,
+            control: 0x212123,
+            current_tick: 0xffd28b,
             surface: 0x101012,
         }
     }

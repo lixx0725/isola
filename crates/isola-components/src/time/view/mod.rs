@@ -13,6 +13,8 @@ mod panel;
 pub(crate) struct TimeComponent {
     /// 共同精度。
     readout: Readout,
+    /// 毫秒尾数和开关共用进度，业务时钟冻结时也可以完成过渡。
+    precision: isola_ui::Tween,
     /// 由宿主执行配置事务。
     toggle: Rc<dyn Fn()>,
     /// 可见且启用的页签，保持用户顺序。
@@ -25,6 +27,14 @@ pub(crate) struct TimeComponent {
     timer: TimerView,
 }
 impl TimeComponent {
+    /// 关闭动画时直接取目标，无需在渲染回调里修改配置。
+    fn precision_at(&self, cx: &isola_ui::components::RenderContext<'_>) -> (f32, bool) {
+        if cx.animate {
+            self.precision.sample(cx.frame.ui_now)
+        } else {
+            (f32::from(self.readout.milliseconds), false)
+        }
+    }
     /// 不在视图中创建计时线程。
     pub(crate) fn new(
         toggle: impl Fn() + 'static,
@@ -33,6 +43,7 @@ impl TimeComponent {
     ) -> Self {
         Self {
             readout: Readout::default(),
+            precision: isola_ui::Tween::new(0.),
             toggle: Rc::new(toggle),
             pages: vec![],
             selected: Rc::new(Cell::new(Tab::Clock)),
@@ -50,10 +61,16 @@ impl<P: AsRef<Time>> Component<P> for TimeComponent {
         }
     }
     fn activate(&mut self, cx: &ComponentContext<'_, P>) {
+        self.precision = isola_ui::Tween::new(f32::from(cx.preferences.as_ref().milliseconds));
         self.update(cx)
     }
     fn update(&mut self, cx: &ComponentContext<'_, P>) {
         let prefs = cx.preferences.as_ref();
+        self.precision.target(
+            f32::from(prefs.milliseconds),
+            240.,
+            std::time::Instant::now(),
+        );
         self.readout.milliseconds = prefs.milliseconds;
         self.timer
             .configure(&prefs.timer, cx.services.time().frozen);

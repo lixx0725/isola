@@ -11,8 +11,8 @@ enabled = true
 
 [time.timer]
 enabled = true
-default = "10m"
-presets = ["5m", "10m", "15m", "25m", "30m", "1h"]
+default = "5m"
+presets = ["1m", "5m", "10m", "25m"]
 
 [time.timer.notification]
 enabled = true

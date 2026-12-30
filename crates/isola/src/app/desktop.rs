@@ -88,7 +88,6 @@ pub fn run(
                         },
                     ),
                     initial,
-                    isola_platform::double_click_interval,
                     |window, boxes| {
                         HasWindowHandle::window_handle(window).is_ok_and(|h| {
                             isola_platform::clip_window(h, window.scale_factor(), boxes)

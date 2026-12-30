@@ -43,7 +43,7 @@ impl<P: Appearance> Render for Island<P> {
         } else if target.is_none() {
             150.
         } else {
-            180.
+            115.
         };
         self.fade
             .target(if target.is_some() { 1. } else { 0. }, duration, now);
@@ -82,11 +82,15 @@ impl<P: Appearance> Render for Island<P> {
             .items_center()
             .justify_center()
             .child(surface::capsule());
+        let mut outline = isola_core::presentation::Outline::Inherit;
         for ((id, view, compact), slot) in self
             .items()
             .filter(|(id, ..)| self.in_row(*id))
             .zip(&self.row.slots)
         {
+            if matches!(outline, isola_core::presentation::Outline::Inherit) {
+                outline = view.outline(id.source, &context);
+            }
             let content = if self.solo.active() == Some(id)
                 && let Some(f) = view.focus(id.source)
             {
@@ -134,6 +138,25 @@ impl<P: Appearance> Render for Island<P> {
             }
             shell = shell.child(item);
         }
+        // 只取可见项的第一条有效意图。进度在最终尺寸上绘制一次，独立于数字的整秒刷新。
+        if let isola_core::presentation::Outline::Progress {
+            remaining,
+            running,
+            paused,
+        } = outline
+        {
+            let alpha = if paused { 0x70 } else { 0xff };
+            shell = shell.child(crate::controls::outline(
+                remaining,
+                (self.theme.accent << 8) | alpha,
+                1.6,
+            ));
+            next = next.merge(crate::motion::progress_refresh(
+                running,
+                self.animate,
+                remaining,
+            ));
+        }
         // 设计约定：分离层每帧只绘制一次，独立于触发项的排列与退场。
         if let Some(popup) = self.popup {
             let (id, summary) = match popup {
@@ -150,15 +173,15 @@ impl<P: Appearance> Render for Island<P> {
                     })
                 };
                 if let Some(content) = content {
-                    let (width, height) = if summary { (252., 50.) } else { (320., 202.) };
+                    let [x, y, width, height, diameter] = popup.bounds(self.height);
                     let mut layer = div()
                         .id("popup")
                         .absolute()
-                        .left(px((WIDTH - width) / 2.))
-                        .top(px(PAD + self.height + 6. + (1. - alpha) * 3.))
+                        .left(px(x))
+                        .top(px(y))
                         .w(px(width))
                         .h(px(height))
-                        .rounded(px(22.))
+                        .rounded(px(diameter / 2.))
                         .bg(rgb(self.theme.surface))
                         .opacity(alpha)
                         .child(content);

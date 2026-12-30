@@ -32,7 +32,7 @@ fn consistent_editor_bindings() {
     assert_eq!(edit("tab", false), None);
 }
 
-/// 首击只在目标可聚焦时等待第二击。
+/// 首击立即响应，后续同目标双击由平台点击次数识别。
 #[cfg(any(windows, test))]
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) enum Gesture {
@@ -42,8 +42,6 @@ pub(crate) enum Gesture {
     Focus,
     /// 没有双击冲突，可以立即打开面板。
     Panel,
-    /// 保留一次可撤销的单击。
-    Wait,
 }
 
 /// 系统点击次数按坐标统计，只有相同展示项才能合并为双击。
@@ -57,8 +55,6 @@ pub(crate) fn gesture(
 ) -> Gesture {
     if focus && double && previous == Some(id) {
         Gesture::Focus
-    } else if focus {
-        Gesture::Wait
     } else if panel {
         Gesture::Panel
     } else {
@@ -67,7 +63,7 @@ pub(crate) fn gesture(
 }
 
 #[test]
-fn two_presses_do_not_open_details() {
+fn first_click_opens_immediately_and_second_focuses_same_target() {
     use isola_core::{component::ComponentId, presentation::ItemId};
     let a = ItemId {
         owner: ComponentId("time"),
@@ -77,9 +73,9 @@ fn two_presses_do_not_open_details() {
         owner: a.owner,
         source: Some("timer"),
     };
-    assert_eq!(gesture(None, a, false, true, true), Gesture::Wait);
+    assert_eq!(gesture(None, a, false, true, true), Gesture::Panel);
     assert_eq!(gesture(Some(a), a, true, true, true), Gesture::Focus);
-    assert_eq!(gesture(Some(a), b, true, true, true), Gesture::Wait);
+    assert_eq!(gesture(Some(a), b, true, true, true), Gesture::Panel);
     assert_eq!(gesture(None, a, false, false, true), Gesture::Panel);
     assert_eq!(gesture(None, a, false, false, false), Gesture::Ignore);
 }

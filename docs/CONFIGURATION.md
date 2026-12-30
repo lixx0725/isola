@@ -9,8 +9,8 @@
 | time.tabs | 无 | ["clock","timer"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
 | time.clock.enabled | 无 | true | 独立开关，关闭后仍可切换毫秒 |
 | time.timer.enabled | 无 | true | 关闭同时释放任务和临时读数 |
-| time.timer.default | 无 | 10m | 1 至 359999 整秒 |
-| time.timer.presets | 无 | 5m、10m、15m、25m、30m、1h | 最多六项，按秒去重 |
+| time.timer.default | 无 | 5m | 1 至 359999 整秒 |
+| time.timer.presets | 无 | 1m、5m、10m、25m | 最多六项，按秒去重 |
 | time.timer.notification.enabled | 无 | true | 还需全局开启 |
 | time.timer.notification.level | 无 | normal | silent、normal、important |
 | time.timer.notification.duration | 无 | 5s | 1 至 60 整秒，按真实时间过期 |

@@ -81,10 +81,3 @@ pub fn quiet_mode() -> bool {
             QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_QUIET_TIME
         )
 }
-
-/// 跟随系统双击设置，与 GPUI 的 Windows 点击计数使用同一时间阈值。
-pub fn double_click_interval() -> std::time::Duration {
-    // SAFETY: 只读用户的双击时间，无入参、指针或需要释放的句柄。
-    let ms = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
-    std::time::Duration::from_millis(ms.into())
-}

@@ -13,33 +13,22 @@ impl<P: Appearance> Island<P> {
     ) {
         self.hover = None;
         self.preview = None;
-        let previous = self.pending.take().map(|(key, _)| key);
+        let previous = self.last_press.replace(id);
         let Some(view) = self.owner(id) else { return };
         let focusable = self.prefs.focus_enabled() && view.focus(id.source).is_some();
         let panel = view.has_panel(id.source);
         match crate::input::gesture(previous, id, double, focusable, panel) {
             crate::input::Gesture::Focus => {
                 if self.solo.toggle(id, focusable) {
+                    // 设计约定：首击已响应。双击成立后立即撤掉首击弹层，不再播放淡出。
+                    self.last_press = None;
                     self.opened = None;
+                    self.popup = None;
+                    self.fade = crate::motion::Tween::new(0.);
                     window.activate_window();
                     window.focus(&self.focus, cx);
                     self.relayout(window);
                 }
-            }
-            crate::input::Gesture::Wait => {
-                // 设计约定：首击不能提前选择页签或抢键盘焦点。隐藏、换源和第二击都取消待办。
-                let delay = cx.background_executor().timer((self.double_click)());
-                self.pending = Some((
-                    id,
-                    cx.spawn_in(window, async move |this, cx| {
-                        delay.await;
-                        let _ = this.update_in(cx, |s, w, cx| {
-                            s.pending = None;
-                            s.open_panel(id, w, cx);
-                            cx.notify();
-                        });
-                    }),
-                ));
             }
             crate::input::Gesture::Panel => self.open_panel(id, window, cx),
             crate::input::Gesture::Ignore => {}
@@ -66,7 +55,7 @@ impl<P: Appearance> Island<P> {
     /// 跨越岛与摘要的间隙时用同一个可取消任务，防止晚到的回调重新打开。
     pub(super) fn hover(&mut self, id: Target, inside: bool, cx: &mut Context<Self>) {
         let options = self.prefs.preview_options();
-        if self.pending.is_some() || self.opened.is_some() || !options.enabled {
+        if self.opened.is_some() || !options.enabled {
             return;
         }
         self.hover = None;
@@ -109,10 +98,8 @@ impl<P: Appearance> Island<P> {
         }
         if action == isola_core::input::Edit::Cancel {
             self.hover = None;
-            if self.pending.take().is_none()
-                && self.opened.take().is_none()
-                && self.preview.take().is_none()
-            {
+            self.last_press = None;
+            if self.opened.take().is_none() && self.preview.take().is_none() {
                 if self.solo.active().is_none() {
                     return;
                 }

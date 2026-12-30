@@ -19,33 +19,46 @@ pub struct Switch {
     id: &'static str,
     /// 点击标签等价于点击滑块。
     label: &'static str,
-    /// 当前已提交值，控件本身不保存副本。
-    checked: bool,
+    /// 与受控内容共用的过渡位置。
+    position: f32,
 }
 impl Switch {
     /// 根据配置快照构造一帧。
-    pub fn new(id: &'static str, label: &'static str, checked: bool) -> Self {
-        Self { id, label, checked }
+    pub fn new(id: &'static str, label: &'static str, position: f32) -> Self {
+        Self {
+            id,
+            label,
+            position: position.clamp(0., 1.),
+        }
     }
     /// 点击回调只能提出变更，保存失败时继续显示原值。
     pub fn render(self, toggle: impl Fn() + 'static) -> impl IntoElement {
-        button(self.id, toggle).gap(px(9.)).child(self.label).child(
-            div()
-                .w(px(30.))
-                .h(px(17.))
-                .rounded_full()
-                .relative()
-                .bg(rgb(if self.checked { 0x36bf66 } else { 0x414145 }))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .left(px(if self.checked { 15. } else { 2. }))
-                        .size(px(13.))
-                        .rounded_full()
-                        .bg(rgb(0xffffff)),
-                ),
-        )
+        button(self.id, toggle)
+            .h(px(28.))
+            .px(px(4.))
+            .gap(px(8.))
+            .child(self.label)
+            .child(
+                div()
+                    .w(px(30.))
+                    .h(px(17.))
+                    .rounded_full()
+                    .relative()
+                    .bg(rgb(if self.position > 0.5 {
+                        0x32c85a
+                    } else {
+                        0x404045
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .left(px(2. + 13. * self.position))
+                            .size(px(13.))
+                            .rounded_full()
+                            .bg(rgb(0xffffff)),
+                    ),
+            )
     }
 }
 
@@ -60,41 +73,31 @@ pub fn tabs(items: impl IntoIterator<Item = impl IntoElement>) -> impl IntoEleme
         .items_center()
         .children(items)
 }
-/// 沿胶囊周长移动一段弧线，跨越顶部接缝时保持连续。
-pub fn arc(start: f32, fraction: f32, color: u32, weight: f32) -> impl IntoElement {
+/// 进度贴合本帧实际外壳尺寸，路径点直接交给 GPUI。
+pub fn outline(fraction: f32, color: u32, weight: f32) -> impl IntoElement {
     use gpui::{PathBuilder, point};
-    use std::f32::consts::{FRAC_PI_2, PI};
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            if fraction <= 0. {
-                return;
-            }
-            let r = f32::from(bounds.size.height) / 2. - 1.;
-            let straight = f32::from(bounds.size.width - bounds.size.height);
-            let half = straight + PI * r;
-            let end = half * 2. * fraction;
             let center = bounds.center();
             let mut line = PathBuilder::stroke(px(weight));
-
-            let steps = (end / 2.).ceil() as usize;
-            for i in 0..=steps {
-                let d = (start * 2. * half + end * i as f32 / steps as f32).rem_euclid(2. * half);
-                let (s, sign) = if d <= half { (d, 1.) } else { (d - half, -1.) };
-                let (x, y) = if s < straight / 2. {
-                    (s, -r)
-                } else if s > half - straight / 2. {
-                    (half - s, r)
-                } else {
-                    let a = (s - straight / 2.) / r - FRAC_PI_2;
-                    (straight / 2. + r * a.cos(), r * a.sin())
-                };
-                let pos = point(center.x + gpui::px(x * sign), center.y + gpui::px(y * sign));
-                if i == 0 {
-                    line.move_to(pos)
-                } else {
-                    line.line_to(pos)
-                }
+            let mut first = true;
+            crate::layout::trace_outline(
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+                fraction,
+                |x, y| {
+                    let pos = point(center.x + px(x), center.y + px(y));
+                    if first {
+                        line.move_to(pos);
+                        first = false;
+                    } else {
+                        line.line_to(pos);
+                    }
+                },
+            );
+            if first {
+                return;
             }
             if let Ok(path) = line.build() {
                 window.paint_path(path, rgba(color));
@@ -119,7 +122,7 @@ pub fn time_segments<const N: usize>(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(32.))
+        .text_size(px(34.))
         .line_height(px(44.));
     for (i, n) in d.parts().iter().enumerate() {
         if i > 0 {

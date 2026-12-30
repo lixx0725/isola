@@ -36,13 +36,13 @@ pub fn capsule() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, _, window, _| {
-            let shadows = [
-                BoxShadow::new(px(0.), px(1.), rgba(0x080d1b38).into()).blur_radius(px(1.4)),
-                BoxShadow::new(px(0.), px(7.), rgba(0x09133038).into()).blur_radius(px(9.)),
-            ];
-            {
-                window.paint_drop_shadows(bounds, (bounds.size.height / 2.).into(), &shadows);
-            }
+            // 设计约定：避免大偏移投影被原生区域截成灰色硬边。绘制上限与布局测试共用。
+            let shadows =
+                [
+                    BoxShadow::new(px(0.), px(crate::layout::SHADOW_Y), rgba(0x080d1b26).into())
+                        .blur_radius(px(crate::layout::BLUR)),
+                ];
+            window.paint_drop_shadows(bounds, (bounds.size.height / 2.).into(), &shadows);
             gradient(window, bounds, 0.42, [0x414143, 0x161618, 0x181819]);
             let scale = window.scale_factor();
             let rim = gpui::px((0.8 * scale).round().max(1.) / scale);
