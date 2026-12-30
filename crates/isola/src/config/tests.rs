@@ -57,3 +57,38 @@ fn concurrent_edits_preserve_comments() {
     assert!(p.time.milliseconds && !p.time.enabled);
     assert!(fs::read_to_string(&path).unwrap().contains("# 本地字体"));
 }
+
+#[test]
+fn reminder_settings_round_trip_and_reject_invalid_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    initialize(&path).unwrap();
+    for (key, value, bad) in [
+        ("focus_duration", "20s", "0s"),
+        ("shake_duration", "450ms", "1ms"),
+        ("shake_interval", "8s", "61s"),
+        ("compact_duration", "2m", "2h"),
+        ("snooze", "3m", "0s"),
+    ] {
+        let f = settings::resolve(&format!("time.alarm.{key}")).unwrap();
+        let write = |s: &str| {
+            commit(&path, Source::Settings, |_| {
+                vec![Edit {
+                    id: f.id,
+                    value: Some(s.into()),
+                }]
+            })
+        };
+        write(value).unwrap();
+        assert!(write(bad).is_err());
+        assert_eq!(f.value(&load(&path).unwrap()), value);
+        commit(&path, Source::Settings, |_| {
+            vec![Edit {
+                id: f.id,
+                value: None,
+            }]
+        })
+        .unwrap();
+        assert_eq!(load(&path).unwrap(), Preferences::default());
+    }
+}

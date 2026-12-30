@@ -79,6 +79,7 @@ pub(crate) fn render(
                     .overflow_hidden()
                     .opacity(position)
                     .text_size(px(22.))
+                    .line_height(px(54.))
                     .text_color(rgb(cx.theme.secondary))
                     .child(format!(".{:03}", now.millisecond())),
             )

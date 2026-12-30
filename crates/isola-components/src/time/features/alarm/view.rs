@@ -87,7 +87,20 @@ impl Alarms {
     }
     /// 预告不抢占正在使用的聚焦视图。
     pub fn ringing(&self) -> bool {
-        self.data.borrow().notify && self.first().is_some()
+        let data = self.data.borrow();
+        data.notify && data.exclusive && self.first().is_some()
+    }
+    /// 暂时收起，不影响计划和关闭操作。
+    pub fn collapse(&self) {
+        (self.send)(Action::Collapse)
+    }
+    /// 到达时保持系统接管，允许用户主动降级。
+    fn release_button(&self, cx: &RenderContext<'_>) -> impl IntoElement + use<> {
+        let send = self.send.clone();
+        controls::pill("collapse", cx.theme, Pill::default(), move || {
+            send(Action::Collapse)
+        })
+        .child("收起")
     }
     /// 编辑期间隐藏底部导航。
     pub fn editing(&self) -> bool {
@@ -149,17 +162,20 @@ impl Alarms {
         true
     }
     /// 同时到达时依次处理，不清除其他记录。
-    fn actions(&self, cx: &RenderContext<'_>, id: i64) -> gpui::Div {
+    fn actions(&self, cx: &RenderContext<'_>, id: i64) -> gpui::Stateful<gpui::Div> {
         let send = self.send.clone();
         let later = send.clone();
+        let inspect = send.clone();
         div()
+            .id("reminder-actions")
+            .on_hover(move |inside, _, _| inspect(Action::Inspect(*inside)))
             .flex()
             .gap(px(8.))
             .child(
                 controls::pill("later", cx.theme, Pill::default(), move || {
                     later(Action::Snooze(id))
                 })
-                .child("稍后5分"),
+                .child(format!("稍后 {}", self.data.borrow().snooze)),
             )
             .child(
                 controls::pill(
@@ -319,67 +335,96 @@ fn repeat(days: u8) -> String {
     }
 }
 impl Compact for Alarms {
-    fn measure(&self, _: &gpui::Window, _: &Theme) -> f32 {
-        122.
+    fn measure(&self, w: &gpui::Window, theme: &Theme) -> f32 {
+        let count = self.data.borrow().rows.iter().filter(|r| r.ringing).count();
+        let size = if self.ringing() { 18. } else { 13. };
+        controls::readout_width(w, theme, "00:00", size)
+            + size
+            + 15.
+            + if count > 1 { 26. } else { 0. }
     }
     fn refresh(&self, cx: &RenderContext<'_>) -> Refresh {
-        if self.upcoming().is_some() {
-            Refresh::After(std::time::Duration::from_millis(
-                1000 - cx.now().timestamp().as_millisecond().rem_euclid(1000) as u64,
-            ))
-        } else {
-            Refresh::Idle
+        if self.first().is_some() {
+            return Refresh::Idle;
         }
+        if let Some(due) = self.upcoming().and_then(|r| r.due) {
+            let now = cx.now().timestamp();
+            if cx.animate && (1..=10).contains(&(due - now.as_second())) {
+                return Refresh::Frame;
+            }
+            return Refresh::After(std::time::Duration::from_millis(
+                1000 - now.as_millisecond().rem_euclid(1000) as u64,
+            ));
+        }
+        Refresh::Idle
     }
     fn render_compact(&self, cx: &RenderContext<'_>) -> AnyElement {
-        let mut color = cx.theme.accent;
-        let text = if let Some(r) = self.first() {
-            let count = self.data.borrow().rows.iter().filter(|r| r.ringing).count();
-            if count > 1 {
-                format!("闹钟 {} +{}", r.rule.label(), count - 1)
-            } else {
-                format!("闹钟  {}", r.rule.label())
-            }
-        } else if let Some(r) = self.upcoming() {
-            let left = r.due.unwrap_or_default() - cx.now().timestamp().as_second();
-            if left > 60 {
-                color = cx.theme.secondary;
-            }
-            if left <= 10 {
-                format!("{} 秒后提醒", left.max(0))
-            } else {
-                format!("即将  {}", r.rule.label())
-            }
-        } else {
-            String::new()
+        let Some(r) = self.first().or_else(|| self.upcoming()) else {
+            return div().into_any_element();
         };
-        div()
-            .text_color(rgb(color))
-            .text_size(px(13.))
-            .child(text)
-            .into_any_element()
+        let left = r.due.map_or(0, |v| v - cx.now().timestamp().as_second());
+        let size = if self.ringing() { 18. } else { 13. };
+        let color = if left > 60 {
+            cx.theme.secondary
+        } else {
+            cx.theme.accent
+        };
+        let angle = if cx.animate && (1..=10).contains(&left) {
+            let p = cx.now().timestamp().as_millisecond().rem_euclid(1000) as f32 / 1000.;
+            (p * std::f32::consts::TAU * 3.).sin() * 0.25 * (1. - p)
+        } else {
+            0.
+        };
+        let count = self.data.borrow().rows.iter().filter(|r| r.ringing).count();
+        controls::compact_pair(
+            controls::bell(color, size, angle),
+            controls::readout(r.rule.label(), size),
+        )
+        .text_color(rgb(color))
+        .when(count > 1, |v| {
+            v.child(div().text_size(px(10.)).child(format!("+{}", count - 1)))
+        })
+        .into_any_element()
     }
 }
 impl Preview for Alarms {
+    fn preferred_size(&self) -> (f32, f32) {
+        if self.first().is_some() {
+            (236., 48.)
+        } else {
+            (286., 48.)
+        }
+    }
     fn render_preview(&self, cx: &RenderContext<'_>) -> AnyElement {
-        let mut row = div().flex().items_center().gap(px(7.));
+        let mut row = div().flex().items_center().gap(px(8.)).text_size(px(11.));
         if let Some(r) = self.first() {
-            row = row.child(self.actions(cx, r.id));
+            row = row
+                .child(self.actions(cx, r.id))
+                .when(self.ringing(), |v| v.child(self.release_button(cx)));
         } else if let Some(r) = self.upcoming()
             && let Some(due) = r.due
         {
             let send = self.send.clone();
+            let left = (due - cx.now().timestamp().as_second()).max(0);
+            let relative = if left < 60 {
+                format!("{left} 秒后")
+            } else {
+                format!("{} 分钟后", (left + 59) / 60)
+            };
             row = row
-                .child(div().text_size(px(11.)).child(if r.label.is_empty() {
-                    r.rule.label()
-                } else {
-                    r.label.chars().take(6).collect()
-                }))
+                .w(px(258.))
+                .child(controls::readout(r.rule.label(), 14.).text_color(rgb(cx.theme.accent)))
+                .child(div().flex_1().min_w_0().truncate().child(format!(
+                    "{}  {}",
+                    repeat(r.rule.days),
+                    r.label
+                )))
+                .child(div().text_color(rgb(cx.theme.secondary)).child(relative))
                 .child(
                     controls::pill("skip", cx.theme, Pill::default(), move || {
                         send(Action::Skip(r.id, due))
                     })
-                    .child("跳过本次"),
+                    .child("跳过"),
                 );
         }
         isola_ui::templates::centered(row).into_any_element()
@@ -435,8 +480,37 @@ impl Panel for Alarms {
                     .to_string()
             })
             .unwrap_or_default();
+        let send = self.send.clone();
+        let hint = if let Some(msg) = data.undo {
+            controls::button("undo", move || send(Action::Undo))
+                .text_color(rgb(cx.theme.accent))
+                .child(format!("{msg} · 撤销"))
+                .into_any_element()
+        } else if let Some(last) = data.missed.last() {
+            controls::button("seen", move || send(Action::Seen))
+                .text_color(rgb(cx.theme.accent))
+                .child(format!(
+                    "未处理 {} · {} 条  ×",
+                    last.chars().take(9).collect::<String>(),
+                    data.missed.len()
+                ))
+                .into_any_element()
+        } else {
+            let left = data
+                .rows
+                .iter()
+                .filter_map(|r| r.due)
+                .min()
+                .map(|sec| (sec - cx.now().timestamp().as_second()).max(0));
+            div()
+                .child(match left {
+                    Some(n) if n < 3600 => format!("{upcoming} · {} 分钟后", (n + 59) / 60),
+                    _ => upcoming,
+                })
+                .into_any_element()
+        };
         let header = isola_ui::templates::Header::default()
-            .left(upcoming)
+            .left(hint)
             .right(
                 controls::icon_button("new-alarm", "＋", move || {
                     draft.replace(Some(Draft::new(None)));

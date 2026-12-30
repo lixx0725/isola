@@ -29,7 +29,13 @@ impl Panel for TimeComponent {
         } else if self.selected.get() == Tab::Stopwatch {
             self.watch.panel_refresh(cx)
         } else if self.selected.get() == Tab::Alarm {
-            self.alarms.scroll.refresh(cx.frame.ui_now)
+            self.alarms.scroll.refresh(cx.frame.ui_now).merge(
+                if cx.ticking() && !self.alarms.editing() {
+                    Refresh::After(std::time::Duration::from_secs(30))
+                } else {
+                    Refresh::Idle
+                },
+            )
         } else if self.selected.get() == Tab::Timer {
             self.timer.refresh(cx)
         } else {

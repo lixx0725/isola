@@ -4,12 +4,18 @@
 
 | 规范键 | 别名 | 默认值 | 权限及校验 |
 |---|---|---|---|
-| time.enabled | 无 | true | 布尔值，CLI、未来设置页。false 释放时间刷新，托盘保留 |
-| time.milliseconds | time.ms | false | 布尔值，CLI、托盘、未来设置页。秒始终显示 |
+| time.enabled | 无 | true | 布尔值，CLI、设置窗口。false 释放时间刷新，托盘保留 |
+| time.milliseconds | time.ms | false | 布尔值，CLI、托盘、设置窗口。秒始终显示 |
 | time.tabs | 无 | ["clock","alarm","timer","stopwatch"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
 | time.clock.enabled | 无 | true | 独立开关，关闭后仍可切换毫秒 |
 | time.alarm.enabled | 无 | true | 关闭时保留计划，重新启用跳过已错过的发生 |
 | time.alarm.advance | 无 | "5m" | 预告提前量，1 秒至 1 小时的整秒时长，0s 关闭预告 |
+| time.alarm.focus_duration | 无 | "15s" | 独占提醒，1 至 120 秒 |
+| time.alarm.compact_duration | 无 | "60s" | 独占结束后的驻留，1 至 3600 秒 |
+| time.alarm.snooze | 无 | "5m" | 稍后提醒，1 至 3600 秒 |
+| time.alarm.shake_duration | 无 | "600ms" | 单次震动，200 至 1200 整毫秒 |
+| time.alarm.repeat_shake | 无 | true | 独占期间允许一次补震 |
+| time.alarm.shake_interval | 无 | "5s" | 补震延时，1 至 60 秒，达到独占时长时取消补震 |
 | time.stopwatch.enabled | 无 | true | 禁用释放读数和计次 |
 | appearance.progress | 无 | true | 统一控制任务外圈，关闭不影响业务 |
 | time.timer.enabled | 无 | true | 关闭同时释放任务和临时读数 |
@@ -20,7 +26,7 @@
 | time.timer.notification.duration | 无 | 5s | 1 至 60 整秒，按真实时间过期 |
 | time.timer.notification.shake | 无 | { on = 2 } | off 或 1 到 5，取全局上限 |
 | focus.enabled | 无 | true | 双击聚焦 |
-| appearance.font.family | font.family | Maple Mono NF CN | 1 到 96 个字符，不全为空白且不含控制符。CLI、未来设置页 |
+| appearance.font.family | font.family | Maple Mono NF CN | 1 到 96 个字符，不全为空白且不含控制符。CLI、设置窗口 |
 | system.time.timezone | tz | system | system 或有效 IANA 时区名。切换时区保持绝对时间点 |
 | motion.mode | 无 | system | system、full、reduced、off。已供提醒策略读取 |
 | notification.enabled | 无 | true | 全局静默通知权限 |
@@ -71,3 +77,7 @@ isola/src/settings/preferences.rs 是唯一根快照，isola/src/config/ 仅负�
 ## 第三批交互参数
 
 沿用 Setting 的 ui、cli、quick 和 internal 标记。TOML 使用原字段，不新增用户数据，不需要迁移。单击确认、控件反馈及过渡时长是内部设计参数。Preview 的全局 delay 和 dismiss_delay 为基准，默认 260ms 和 180ms。倒计时分别提前 40ms 和 80ms，缩短后最低 100ms。全局设置已短于 100ms 时沿用原值。关闭预览对所有来源生效。
+
+## 托盘设置窗口
+
+右键托盘选择「设置…」。再次选择激活已有窗口。设置窗口只展示允许 UI 编辑且非敏感的字段。开关和选项直接提交，文本点击后编辑，回车或保存提交，Esc 丢弃草稿。列表使用逗号分隔，重置恢复单个字段默认值。更新使用已有设置注册表、候选校验、写锁和原子替换。文件写入失败时不发布新快照。托盘关闭主程序才会停止所有任务。

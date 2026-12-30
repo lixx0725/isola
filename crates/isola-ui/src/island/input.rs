@@ -137,6 +137,16 @@ impl<P: Appearance> Island<P> {
             return;
         }
         if action == isola_core::input::Edit::Cancel {
+            if let Some(id) = self.takeover
+                && let Some(v) = self.owner(id)
+            {
+                v.release_takeover();
+                self.preview = None;
+                self.opened = None;
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             self.hover = None;
             self.last_press = None;
             if self.pending.take().is_none()

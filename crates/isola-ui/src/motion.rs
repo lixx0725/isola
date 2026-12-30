@@ -47,14 +47,14 @@ impl Tween {
         }
     }
 }
-/// 整岛在 420ms 内衰减归位，背景和文字共用偏移，面板保持静止。
-pub(crate) fn shake(start: Instant, now: Instant, strength: u8) -> (f32, bool) {
-    let p = now.saturating_duration_since(start).as_secs_f32() / 0.42;
+/// 整岛在指定时长内衰减归位，背景和文字共用偏移，面板保持静止。
+pub(crate) fn shake(start: Instant, now: Instant, strength: u8, ms: u64) -> (f32, bool) {
+    let p = now.saturating_duration_since(start).as_secs_f32() * 1000. / ms.max(1) as f32;
     if p >= 1. {
         return (0., false);
     }
     (
-        (p * std::f32::consts::TAU * 3.).sin() * (1. - p).powi(2) * f32::from(strength) * 1.5,
+        (p * std::f32::consts::TAU * 4.).sin() * (1. - p * p) * (f32::from(strength) * 2.4).min(6.),
         true,
     )
 }
@@ -70,7 +70,7 @@ fn reversed_without_jump() {
     assert_eq!(a.sample(now), before);
     assert_eq!(a.sample(now + Duration::from_secs(1)), (0., false));
     assert_eq!(
-        shake(start, start + Duration::from_millis(500), 3),
+        shake(start, start + Duration::from_millis(600), 3, 600),
         (0., false)
     );
 }
@@ -106,4 +106,12 @@ fn page_entry_finishes_before_indicator() {
     use std::time::Duration;
     assert_eq!(page_entry(Duration::ZERO, -1.).0, -7.);
     assert_eq!(page_entry(Duration::from_millis(160), 1.), (0., 1.));
+}
+#[test]
+fn shake_moves_both_ways_and_returns_to_center() {
+    let now = Instant::now();
+    let offset = |ms| shake(now, now + std::time::Duration::from_millis(ms), 2, 600);
+    assert!(offset(37).0 > 4.);
+    assert!(offset(112).0 < -4.);
+    assert_eq!(offset(600), (0., false));
 }

@@ -57,6 +57,14 @@ pub struct Alarm {
 /// 数据库更新只由宿主执行。
 #[derive(Clone, Debug)]
 pub enum Action {
+    /// 用户退出独占显示，仍保留未处理提示。
+    Collapse,
+    /// 用户正在查看操作区，暂缓自动收起。
+    Inspect(bool),
+    /// 恢复最近删除或跳过的记录。
+    Undo,
+    /// 清除未处理标记。
+    Seen,
     /// 无主键时创建，编辑后重新启用。
     Save(Option<i64>, Rule, String),
     /// 仅跳过预告中这一期，过期点击不能跳过下一期。
@@ -75,6 +83,16 @@ pub enum Action {
 /// 数据不可用时，仍允许其他时间功能运行。
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    /// 由运行时验证过的整岛震动时间。
+    pub shake_ms: u64,
+    /// 独占期结束不等于确认。
+    pub exclusive: bool,
+    /// 本次运行中错过的提醒。
+    pub missed: Vec<String>,
+    /// 可撤销操作的说明。
+    pub undo: Option<&'static str>,
+    /// 设置中的稍后提醒间隔。
+    pub snooze: String,
     /// 本次发布对应一次成功的编辑提交。
     pub saved: bool,
     /// 处于预告期内的最早记录。

@@ -65,8 +65,11 @@ impl<P: Appearance> Render for Island<P> {
         };
         let (offset, shaking) = self
             .shake
+            .as_mut()
             .filter(|_| self.animate)
-            .map_or((0., false), |(start, n)| motion::shake(start, now, n));
+            .map_or((0., false), |(start, n, ms)| {
+                motion::shake(*start.get_or_insert(now), now, *n, *ms)
+            });
         if !shaking {
             self.shake = None
         }
@@ -181,7 +184,7 @@ impl<P: Appearance> Render for Island<P> {
                     })
                 };
                 if let Some(content) = content {
-                    let [x, y, width, height, diameter] = popup.bounds(self.height);
+                    let [x, y, width, height, diameter] = self.popup_bounds(popup);
                     let mut layer = div()
                         .id("popup")
                         .absolute()

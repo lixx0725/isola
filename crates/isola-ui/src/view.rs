@@ -49,6 +49,8 @@ impl RenderContext<'_> {
 }
 /// 一个实例仅注册一次，借用能力本身就是可用性声明。
 pub trait View<P>: Component<P> {
+    /// 放弃独占展示不确认业务事件。
+    fn release_takeover(&self) {}
     /// 没有常驻视图时不占据主岛宽度。
     fn compact(&self) -> Option<&dyn Compact> {
         None
@@ -121,6 +123,10 @@ pub trait Panel {
 }
 /// 只在组件主动提供预览时由宿主接入，时间不使用悬停摘要。
 pub trait Preview {
+    /// 可选理想尺寸。外壳负责裁剪、居中与安全限制。
+    fn preferred_size(&self) -> (f32, f32) {
+        (180., 44.)
+    }
     /// 仅提供策略，等待与取消仍由外壳负责。
     fn timing(&self) -> crate::input::PreviewTiming {
         Default::default()

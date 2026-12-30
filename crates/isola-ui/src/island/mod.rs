@@ -55,7 +55,7 @@ pub struct Island<P: Appearance> {
     /// 取消旧任务后再调度新帧。
     wake: Option<(Instant, Task<()>)>,
     /// 已生效的裁剪键，含宽度、缩放、分离层类型和主体高度。
-    region: Option<(f32, f32, u8, f32)>,
+    region: Option<(f32, f32, u8, f32, [f32; 5])>,
     /// 面板以稳定组件身份关联，重排后不能误开相邻组件。
     opened: Option<PanelSession>,
     /// 只配对同一入口的点击，时间和距离由 GPUI 判定。
@@ -81,7 +81,7 @@ pub struct Island<P: Appearance> {
     /// 主岛宽度缓动。
     extent: Tween,
     /// 非零时播放一次整岛偏移。
-    shake: Option<(Instant, u8)>,
+    shake: Option<(Option<Instant>, u8, u64)>,
     /// 仅在设置变更时读取平台动效偏好。
     animate: bool,
     /// 键盘关闭仅在本窗口获得焦点时生效。
@@ -276,10 +276,18 @@ impl<P: Appearance> Island<P> {
         self.takeover.or(self.solo.active()).is_none_or(|s| s == id)
     }
     /// 只在业务快照变化时重建布局，面板与任务不随读秒重新注册。
-    pub fn content_changed(&mut self, strength: u8, window: &Window, cx: &mut Context<Self>) {
+    pub fn content_changed(
+        &mut self,
+        strength: u8,
+        duration: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.rebuild(window);
         if self.presented && self.animate && strength > 0 {
-            self.shake = Some((Instant::now(), strength));
+            // 设计约定：从首个真正绘制的帧开始计时，后台消息排队不能吞掉整段震动。
+            self.shake = Some((None, strength, duration));
+            window.request_animation_frame();
         }
         cx.notify();
     }
@@ -358,13 +366,19 @@ impl<P: Appearance> Island<P> {
         let kind = self
             .popup
             .map_or(0, |p| if matches!(p, Popup::Preview(_)) { 1 } else { 2 });
-        let key = (width, window.scale_factor(), kind, self.height);
+        let key = (
+            width,
+            window.scale_factor(),
+            kind,
+            self.height,
+            self.popup.map_or([0.; 5], |p| self.popup_bounds(p)),
+        );
         if self.region == Some(key) {
             return;
         }
         let body = crate::layout::body_region(WIDTH, PAD, width, self.height);
         let below = self.popup.map_or([0.; 5], |p| {
-            let [x, y, w, h, d] = p.bounds(self.height);
+            let [x, y, w, h, d] = self.popup_bounds(p);
             [x - 6., y - 6., w + 12., h + 12., d + 12.]
         });
         let boxes = [body, below];
@@ -414,16 +428,23 @@ impl<P: Appearance> Island<P> {
     }
 }
 
-impl Popup {
+impl<P: Appearance> Island<P> {
     /// 绘制、命中和裁剪使用相同的逻辑像素边界，进出只改变透明度。
-    fn bounds(self, bar: f32) -> [f32; 5] {
-        let (width, height, diameter) = match self {
-            Self::Preview(_) => (180., 44., 44.),
-            Self::Panel(_) => (320., 202., 50.),
+    fn popup_bounds(&self, popup: Popup) -> [f32; 5] {
+        let (width, height, diameter) = match popup {
+            Popup::Preview(id) => {
+                let (w, h) = self
+                    .owner(id)
+                    .and_then(|v| v.preview(id.source))
+                    .map_or((180., 44.), |p| p.preferred_size());
+                let h = h.clamp(38., 96.);
+                (w.clamp(124., WIDTH - 32.), h, h.min(48.))
+            }
+            Popup::Panel(_) => (320., 202., 50.),
         };
         [
             (WIDTH - width) / 2.,
-            PAD + bar + 6.,
+            PAD + self.height + 6.,
             width,
             height,
             diameter,

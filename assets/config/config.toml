@@ -10,6 +10,18 @@ tabs = ["clock", "alarm", "timer", "stopwatch"]
 enabled = true
 
 [time.alarm]
+# 仅影响闹钟，全局减少动态效果时不震动。
+shake_duration = "600ms"
+repeat_shake = true
+# 独占提醒时长
+focus_duration = "15s"
+# 收起前停留
+compact_duration = "60s"
+# 稍后提醒间隔
+snooze = "5m"
+# 再次震动间隔
+shake_interval = "5s"
+
 advance = "5m"
 enabled = true
 

@@ -7,6 +7,10 @@ use std::{path::Path, time::Duration};
 
 /// 本进程独占写入逻辑。读盘失败保留文件，不清库。
 pub(super) struct Store {
+    /// 一次撤销，超时或下一次写入即作废。
+    pub undo: Option<(std::time::Instant, Alarm, &'static str)>,
+    /// 从最新设置快照读取的延时。
+    pub snooze: i64,
     /// 应用共享数据库。
     db: Connection,
     /// 已提交的数据。定时检查不查询磁盘。
@@ -58,6 +62,8 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
+            undo: None,
+            snooze: 300,
             db,
             rows,
             zone: None,
@@ -93,8 +99,31 @@ impl Store {
     /// 迟到的编辑不能复活已删除的记录。
     pub fn apply(&mut self, action: Action, now: &ZonedDateTime) -> Result<()> {
         let mut rows = self.rows.clone();
+        let restore = match action {
+            Action::Delete(id) => Some((id, "已删除")),
+            Action::Skip(id, _) => Some((id, "已跳过")),
+            _ => None,
+        }
+        .and_then(|(id, msg)| {
+            rows.iter().find(|r| r.id == id && !r.ringing).map(|r| {
+                (
+                    std::time::Instant::now() + Duration::from_secs(6),
+                    r.clone(),
+                    msg,
+                )
+            })
+        });
         match action {
-            Action::Retry => return Ok(()),
+            Action::Inspect(_) | Action::Retry | Action::Collapse | Action::Seen => return Ok(()),
+            Action::Undo => {
+                if let Some((until, old, _)) = self.undo.take()
+                    && until > std::time::Instant::now()
+                    && old.due.is_none_or(|v| v > now.timestamp().as_second())
+                {
+                    rows.retain(|r| r.id != old.id);
+                    rows.push(old);
+                }
+            }
             Action::Skip(id, due) => {
                 if let Some(r) = rows
                     .iter_mut()
@@ -143,7 +172,7 @@ impl Store {
                     r.ringing = false;
                     r.snoozed = matches!(action, Action::Snooze(_));
                     r.due = if r.snoozed {
-                        Some(now.timestamp().as_second() + 300)
+                        Some(now.timestamp().as_second() + self.snooze)
                     } else if r.rule.days != 0 {
                         r.rule.next(now)
                     } else {
@@ -152,7 +181,27 @@ impl Store {
                 }
             }
         }
-        self.commit(rows)
+        if rows != self.rows {
+            self.commit(rows)?;
+            self.undo = restore;
+        }
+        Ok(())
+    }
+    /// 超时后结算整批计划。重复规则要继续调度，未处理提示独立留在会话中。
+    pub fn expire(&mut self, now: &ZonedDateTime) -> Result<Vec<String>> {
+        let mut rows = self.rows.clone();
+        let mut missed = Vec::new();
+        for r in rows.iter_mut().filter(|r| r.ringing) {
+            missed.push(format!("{} {}", r.rule.label(), r.label));
+            r.ringing = false;
+            r.due = if r.rule.days == 0 {
+                None
+            } else {
+                r.rule.next(now)
+            };
+        }
+        self.commit(rows)?;
+        Ok(missed)
     }
     /// 进程退出或明确停用期间不补发旧提醒。休眠恢复仍走 poll 并合并过期点。
     pub fn resume(&mut self, now: &ZonedDateTime) -> Result<()> {
@@ -408,4 +457,36 @@ fn skip_once_never_disables_another_alarm() {
             .unwrap()
     );
     assert!(!db.rows[0].ringing && db.rows[1].ringing);
+}
+
+#[test]
+fn undo_and_timeout_preserve_schedule() {
+    let now: ZonedDateTime = "2026-12-30T08:00:00+08:00[Asia/Shanghai]".parse().unwrap();
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    db.apply(
+        Action::Save(
+            None,
+            Rule {
+                minute: 481,
+                days: 127,
+            },
+            "晨会".into(),
+        ),
+        &now,
+    )
+    .unwrap();
+    let row = db.rows[0].clone();
+    db.apply(Action::Skip(row.id, row.due.unwrap()), &now)
+        .unwrap();
+    db.apply(Action::Undo, &now).unwrap();
+    assert_eq!(db.rows[0], row);
+    db.apply(Action::Delete(row.id), &now).unwrap();
+    assert!(db.rows.is_empty());
+    db.apply(Action::Undo, &now).unwrap();
+    assert_eq!(db.rows[0], row);
+    let at = now.checked_add(Duration::from_secs(60)).unwrap();
+    assert!(db.poll(&at).unwrap());
+    assert_eq!(db.expire(&at).unwrap(), ["08:01 晨会"]);
+    assert!(!db.rows[0].ringing);
+    assert_eq!(db.rows[0].due, Some(at.timestamp().as_second() + 86400));
 }

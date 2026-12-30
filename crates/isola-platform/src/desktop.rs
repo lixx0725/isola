@@ -32,6 +32,8 @@ pub enum DesktopAction {
     Reload,
     /// 托盘单击或菜单切换。
     Toggle,
+    /// 复用独立设置窗口。
+    Settings,
     /// 切换毫秒显示并保存。
     Precision,
     /// 通过 GPUI 执行正常退出。
@@ -182,8 +184,9 @@ impl Desktop {
     pub fn tray(&self) -> Result<Tray, Box<dyn std::error::Error>> {
         let toggle = MenuItem::new("隐藏岛", true, None);
         let precision = MenuItem::new("开启毫秒显示", true, None);
+        let settings = MenuItem::new("设置…", true, None);
         let quit = MenuItem::new("退出 Isola", true, None);
-        let menu = Menu::with_items(&[&toggle, &precision, &quit])?;
+        let menu = Menu::with_items(&[&toggle, &precision, &settings, &quit])?;
         let icon = TrayIconBuilder::new()
             .with_icon(clock_icon()?)
             .with_tooltip("Isola")
@@ -192,6 +195,7 @@ impl Desktop {
             .build()?;
         let toggle_id = toggle.id().clone();
         let precision_id = precision.id().clone();
+        let settings_id = settings.id().clone();
         let quit_id = quit.id().clone();
         let sender = self.tx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event| {
@@ -199,6 +203,8 @@ impl Desktop {
                 DesktopAction::Toggle
             } else if event.id == precision_id {
                 DesktopAction::Precision
+            } else if event.id == settings_id {
+                DesktopAction::Settings
             } else if event.id == quit_id {
                 DesktopAction::Quit
             } else {
@@ -304,23 +310,51 @@ fn clock_icon() -> Result<Icon, tray_icon::BadIcon> {
     Icon::from_rgba(pixels, 32, 32)
 }
 
+/// 主屏物理宽度与 GPUI 主屏逻辑宽度成对使用，避免读取隐藏窗口的临时 DPI。
+pub fn primary_scale(logical: f32) -> f32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN};
+    // SAFETY: 系统查询只返回主屏宽度，不传递指针。
+    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    if logical > 0. && width > 0 {
+        width as f32 / logical
+    } else {
+        1.
+    }
+}
 /// 隐藏创建不经过 GPUI 的激活定位流程，显示前明确提交物理坐标和尺寸。
 pub fn place_window(window: WindowHandle<'_>, x: i32, y: i32, width: i32, height: i32) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
     let RawWindowHandle::Win32(handle) = window.as_raw() else {
         return false;
     };
-    // SAFETY: 窗口借用有效，不改变层序和焦点。
+    let hwnd = handle.hwnd.get() as _;
+    // SAFETY: HWND 属于当前窗口，两个输出矩形和定位结构在调用期间有效。
     unsafe {
-        SetWindowPos(
-            handle.hwnd.get() as _,
-            std::ptr::null_mut(),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        ) != 0
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowRect(hwnd, &mut outer) == 0
+            || GetClientRect(hwnd, &mut client) == 0
+            || GetWindowPlacement(hwnd, &mut placement) == 0
+        {
+            return false;
+        }
+        // 设计约定：对齐 GPUI 初次激活的窗口工作区坐标、奇数边框余量与客户区。
+        let dx = outer.right - outer.left - (client.right - client.left);
+        let dy = outer.bottom - outer.top - (client.bottom - client.top);
+        let left = x - dx / 2;
+        let top = y - dy / 2;
+        placement.rcNormalPosition = RECT {
+            left,
+            top,
+            right: left + width + dx,
+            bottom: top + height + dy,
+        };
+        placement.showCmd = SW_HIDE as u32;
+        SetWindowPlacement(hwnd, &placement) != 0
     }
 }
 #[cfg(test)]

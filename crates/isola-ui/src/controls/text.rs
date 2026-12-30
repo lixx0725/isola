@@ -6,6 +6,8 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 /// 编辑状态只属于当前草稿。
 #[derive(Default)]
 struct Buffer {
+    /// 标签使用 24 个标量上限，设置草稿可单独指定。
+    limit: Option<usize>,
     /// 单行内容。
     text: String,
     /// UTF-16 选择区。
@@ -52,7 +54,7 @@ impl Buffer {
         let r = self.normalize(replace);
         let mut text = self.part(0..r.start);
         let rest = self.part(r.end..usize::MAX);
-        let limit = if mark { 96usize } else { 24 };
+        let limit = self.limit.unwrap_or(24) + if mark { 72 } else { 0 };
         text.extend(
             s.chars()
                 .filter(|c| !c.is_control())
@@ -78,6 +80,18 @@ impl TextField {
     pub fn new(s: &str) -> Self {
         let out = Self::default();
         out.0.borrow_mut().insert(None, s, false, None);
+        out
+    }
+    /// 设置草稿容纳完整列表，自动选中原值，避免静默截断已有配置。
+    pub fn editing(s: &str) -> Self {
+        let out = Self::default();
+        {
+            let mut b = out.0.borrow_mut();
+            b.limit = Some(s.chars().count().max(1024));
+            b.insert(None, s, false, None);
+            b.active = true;
+            b.range.start = 0;
+        }
         out
     }
     /// 读取已确认内容。

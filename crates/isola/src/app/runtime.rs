@@ -28,6 +28,9 @@ pub(crate) enum Event {
 }
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
+    /// 设置窗口复用配置事务。结果只返回发起者。
+    #[cfg(windows)]
+    Configure(crate::settings::Edit, async_channel::Sender<bool>),
     /// 用户编辑真实闹钟。
     Alarm(alarm::Action),
     /// 秒表使用真实单调时间。
@@ -109,6 +112,8 @@ pub(crate) fn start(
             let mut alarms = super::alarms::Store::open(&file).ok();
             let mut saved = false;
             let mut upcoming = None;
+            let mut reminder = super::reminder::Reminder::default();
+            let mut missed = Vec::<String>::new();
             let mut publish = true;
             let mut resuming = true;
             let mut watch_state = stopwatch::Watch::default();
@@ -127,12 +132,37 @@ pub(crate) fn start(
                         .with_zone(last.system.time.zone().ok().flatten())
                         .time()
                         .now;
+                    let cfg = &last.time.alarm;
+                    db.snooze = isola_components::time::seconds(&cfg.snooze).unwrap_or(300) as i64;
+                    if db.undo.as_ref().is_some_and(|(until, ..)| *until <= now) {
+                        db.undo = None;
+                        publish = true;
+                    }
                     let result = if resuming { db.resume(&local) } else { Ok(()) };
                     resuming = false;
-                    match result.and_then(|()| db.poll(&local)) {
+                    let was = reminder.exclusive();
+                    let (repeat, expired) = reminder.tick(now);
+                    publish |= expired || was != reminder.exclusive() || repeat;
+                    match result.and_then(|()| {
+                        if expired {
+                            missed.extend(db.expire(&local)?);
+                            if missed.len() > 32 {
+                                missed.drain(..missed.len() - 32);
+                            }
+                        }
+                        db.poll(&local)
+                    }) {
                         Ok(fired) => {
                             publish |= fired;
-                            if fired
+                            if fired {
+                                reminder.start(now, cfg);
+                            }
+                            let ringing = db.rows.iter().any(|r| r.ringing);
+                            if !ringing {
+                                reminder = Default::default();
+                            }
+                            if (fired || repeat)
+                                && ringing
                                 && !active.frozen
                                 && last.notification.enabled
                                 && let isola_runtime::notice::Motion::Shake(n) = last
@@ -141,6 +171,9 @@ pub(crate) fn start(
                             {
                                 strength = n;
                             }
+                            if (fired||repeat) && ringing{
+                                tracing::info!(target:"app",repeat,strength,"Alarm feedback evaluated");
+                            }
                             let ms = local.timestamp().as_millisecond();
                             let lead = isola_components::time::seconds(&last.time.alarm.advance)
                                 .unwrap_or_default() as i64
@@ -148,7 +181,17 @@ pub(crate) fn start(
                             let (next, boundary) = db.announcement(ms, lead);
                             publish |= next != upcoming;
                             upcoming = next;
-                            wait_alarm = db.wait(ms).into_iter().chain(boundary).min();
+                            wait_alarm = db
+                                .wait(ms)
+                                .into_iter()
+                                .chain(boundary)
+                                .chain(reminder.wait(now))
+                                .chain(
+                                    db.undo
+                                        .as_ref()
+                                        .map(|(t, ..)| t.saturating_duration_since(now)),
+                                )
+                                .min();
                         }
                         Err(_) => {
                             alarms = None;
@@ -161,6 +204,11 @@ pub(crate) fn start(
                         alarm::Snapshot::default()
                     } else if let Some(db) = &alarms {
                         alarm::Snapshot {
+                            shake_ms: last.time.alarm.shake_ms().unwrap_or(600),
+                            exclusive: reminder.exclusive(),
+                            missed: missed.clone(),
+                            undo: db.undo.as_ref().map(|(_, _, s)| *s),
+                            snooze: last.time.alarm.snooze.clone(),
                             upcoming,
                             saved,
                             ..db.snapshot(last.notification.enabled)
@@ -216,6 +264,20 @@ pub(crate) fn start(
                         continue;
                     }
                     Signal::Alarm(action) => {
+                        if let alarm::Action::Inspect(inside) = action {
+                            reminder.inspect(inside, std::time::Instant::now());
+                            continue;
+                        }
+                        if matches!(action, alarm::Action::Collapse) {
+                            reminder.collapse(std::time::Instant::now(), &last.time.alarm);
+                            publish = true;
+                            continue;
+                        }
+                        if matches!(action, alarm::Action::Seen) {
+                            missed.clear();
+                            publish = true;
+                            continue;
+                        }
                         if matches!(action, alarm::Action::Retry) {
                             alarms = super::alarms::Store::open(&file).ok();
                             publish = true;
@@ -270,6 +332,13 @@ pub(crate) fn start(
                         }
                         config::initialize(&path)
                     }
+                    #[cfg(windows)]
+                    Signal::Configure(edit, reply) => {
+                        let result = Action::Apply(crate::settings::Source::Settings, vec![edit])
+                            .dispatch(&path);
+                        let _ = reply.try_send(result.is_ok());
+                        result
+                    }
                     Signal::Toggle => Action::ToggleMilliseconds.dispatch(&path),
                 };
                 dirty = None;
@@ -294,6 +363,7 @@ pub(crate) fn start(
                         }
                         if !next.time.enabled || !next.time.alarm.enabled {
                             resuming = true;
+                            reminder = Default::default();
                         }
                         publish = true;
                         last = next.clone();

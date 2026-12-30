@@ -271,14 +271,15 @@ impl TimerView {
     }
 }
 impl Compact for TimerView {
-    fn measure(&self, _: &gpui::Window, _: &Theme) -> f32 {
-        if matches!(self.state.get(), State::Completed(_))
-            || self.state.get().total().as_secs() >= 3600
-        {
-            90.
+    fn measure(&self, w: &gpui::Window, theme: &Theme) -> f32 {
+        let text = if matches!(self.state.get(), State::Completed(_)) {
+            "✓ 已完成"
+        } else if self.state.get().total().as_secs() >= 3600 {
+            "00:00:00"
         } else {
-            72.
-        }
+            "00:00"
+        };
+        controls::readout_width(w, theme, text, 14.) + 16.
     }
     fn refresh(&self, cx: &RenderContext<'_>) -> Refresh {
         if !cx.ticking() || !matches!(self.state.get(), State::Running { .. }) {

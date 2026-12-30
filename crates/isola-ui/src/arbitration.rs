@@ -20,6 +20,8 @@ pub(crate) struct Sample {
 /// 保留当前来源，在切换中途允许撤回申请。
 #[derive(Default)]
 pub(crate) struct Ring {
+    /// 延长倒计时时按真实时间平滑补回外圈，不能改写业务截止点。
+    extension: Option<(Instant, f32)>,
     /// 正在显示或淡出的来源。
     shown: Option<Sample>,
     /// 本次切换起点。
@@ -66,6 +68,24 @@ impl Ring {
         now: Instant,
         animate: bool,
     ) -> (Option<(Sample, f32)>, bool) {
+        let mut next = next;
+        if let (Some(old), Some(new)) = (self.shown, next.as_mut())
+            && animate
+            && old.id == new.id
+        {
+            if self.extension.is_none() && new.remaining > old.remaining + 0.0001 {
+                self.extension = Some((now, old.remaining));
+            }
+            if let Some((at, from)) = self.extension {
+                let p = (now.saturating_duration_since(at).as_secs_f32() / 0.24).min(1.);
+                new.remaining += (from - new.remaining) * (1. - p).powi(3);
+                if p >= 1. {
+                    self.extension = None;
+                }
+            }
+        } else {
+            self.extension = None;
+        }
         if !animate || self.shown.is_none() || next.is_none() {
             self.shown = next;
             self.start = None;
@@ -97,7 +117,10 @@ impl Ring {
             self.start = None;
             self.entering = false;
         }
-        (next.map(|s| (s, alpha)), alpha < 1.)
+        (
+            next.map(|s| (s, alpha)),
+            alpha < 1. || self.extension.is_some(),
+        )
     }
 }
 #[test]
@@ -147,4 +170,31 @@ fn stable_priority_pause_and_handover() {
     );
     assert!(!ring.update(win, now, false).1);
     assert!(ring.update(None, now, true).0.is_none());
+}
+#[test]
+fn extension_animates_only_within_one_task() {
+    use std::time::Duration;
+    let mut ring = Ring::default();
+    let now = Instant::now();
+    let sample = |remaining| {
+        Some(Sample {
+            id: ItemId {
+                owner: isola_core::component::ComponentId("timer"),
+                source: None,
+            },
+            remaining,
+            color: 1,
+            paused: true,
+            running: false,
+            priority: Priority::Deadline,
+        })
+    };
+    ring.update(sample(0.2), now, true);
+    let (middle, moving) = ring.update(sample(0.8), now, true);
+    assert!(moving);
+    assert!(middle.unwrap().0.remaining < 0.21);
+    let (end, moving) = ring.update(sample(0.8), now + Duration::from_millis(240), true);
+    assert!(!moving);
+    assert_eq!(end.unwrap().0.remaining, 0.8);
+    assert!(!ring.update(sample(0.9), now, false).1);
 }

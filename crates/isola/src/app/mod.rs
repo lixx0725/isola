@@ -6,5 +6,9 @@ mod alarms;
 mod countdown;
 #[cfg(windows)]
 pub(crate) mod desktop;
+#[cfg(windows)]
+mod preferences_window;
+#[cfg(any(windows, test))]
+mod reminder;
 #[cfg(any(windows, test))]
 pub(crate) mod runtime;

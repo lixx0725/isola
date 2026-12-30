@@ -25,6 +25,10 @@ impl RowScroll {
             self.handle.set_offset(p);
         }
     }
+    /// 只有离开第一行后才给出返回入口。
+    pub fn browsing(&self) -> bool {
+        self.handle.offset().y < px(-1.)
+    }
     /// 返回列表顶部。
     pub fn reset(&self) {
         self.handle.set_offset(Default::default());
@@ -60,32 +64,29 @@ impl RowScroll {
         let end = (((offset + view) / height).ceil() as usize + 1).min(n);
         let last = self.last.clone();
         let hover = self.hover.clone();
-        let list = div()
-            .id(id)
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.handle)
-            .on_hover(move |v, w, _| {
-                hover.set(*v);
-                w.refresh()
-            })
-            .on_scroll(move |_, w, _| {
-                last.set(Some(Instant::now()));
-                w.refresh()
-            })
-            .child(
-                div()
-                    .relative()
-                    .h(px(total))
-                    .w_full()
-                    .children((first..end).map(|i| {
+        let list =
+            div()
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.handle)
+                .on_hover(move |v, w, _| {
+                    hover.set(*v);
+                    w.refresh()
+                })
+                .on_scroll(move |_, w, _| {
+                    last.set(Some(Instant::now()));
+                    w.refresh()
+                })
+                .child(div().relative().flex_none().h(px(total)).w_full().children(
+                    (first..end).map(|i| {
                         row(i)
                             .absolute()
                             .top(px(i as f32 * height))
                             .h(px(height))
                             .w_full()
-                    })),
-            );
+                    }),
+                ));
         let age = self
             .last
             .get()
@@ -93,7 +94,7 @@ impl RowScroll {
         let alpha =
             ((0.85 - age) / 0.2)
                 .clamp(0., 1.)
-                .max(if self.hover.get() { 0.38 } else { 0. });
+                .max(if self.hover.get() { 0.56 } else { 0. });
         div()
             .relative()
             .w_full()
@@ -105,12 +106,12 @@ impl RowScroll {
                 el.child(
                     div()
                         .absolute()
-                        .right(px(0.))
+                        .right(px(1.))
                         .top(px(offset / max * (view - h)))
                         .w(px(2.))
                         .h(px(h))
                         .rounded_full()
-                        .bg(rgba(0xffffff60))
+                        .bg(rgba(0xffffff75))
                         .opacity(alpha),
                 )
             })

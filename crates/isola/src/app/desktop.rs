@@ -1,5 +1,5 @@
 //! 将托盘、单实例、控制台和配置线程接入 GPUI 主线程。
-//! 预留设计：当前只有主岛窗口。P2.2 引入独立设置窗口前收窄 on_window_closed 的退出条件（R8）。
+//! 主岛拥有应用生命周期，设置窗口可独立关闭。
 use super::runtime::{self, Event, Signal};
 use crate::config;
 use gpui::{
@@ -46,6 +46,7 @@ pub fn run(
             return;
         };
         let area = display.visible_bounds();
+        let scale = isola_platform::primary_scale(display.bounds().size.width.into());
         let extent = size(px(WIDTH), px(HEIGHT));
         let origin = point(
             area.origin.x + (area.size.width - extent.width) / 2.,
@@ -67,7 +68,9 @@ pub fn run(
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        use super::preferences_window::SettingsWindow;
+        let current = Rc::new(std::cell::RefCell::new(prefs.clone()));
+        let settings = Rc::new(std::cell::Cell::new(None::<gpui::WindowHandle<SettingsWindow>>));
         let initial = monitor.initial.clone();
         let controls = monitor.commands.clone();
         let timer = Rc::new(std::cell::Cell::new(
@@ -119,11 +122,19 @@ pub fn run(
                 cx.update(|cx| cx.quit());
                 return;
             };
+            let main_id = gpui::AnyWindowHandle::from(handle).window_id();
+            cx.update(|cx| {
+                cx.on_window_closed(move |cx, id| {
+                    if id == main_id {
+                        cx.quit();
+                    }
+                }).detach();
+            });
             // 首次显示与托盘恢复都必须先裁剪，失败时不能暴露整块透明窗口。
             if !matches!(
                 handle.update(cx, |view, w, cx| {
                     let physical =
-                        |n: gpui::Pixels| (f32::from(n) * w.scale_factor()).round() as i32;
+                        |n: gpui::Pixels| (f32::from(n) * scale).round() as i32;
                     if !HasWindowHandle::window_handle(w).is_ok_and(|h| {
                         isola_platform::place_window(
                             h,
@@ -136,6 +147,16 @@ pub fn run(
                     {
                         return false;
                     }
+                    // 只采样一次，区分操作系统调整与组件自身宽度变化。
+                    let initial_bounds = w.bounds();
+                    let mut recorded = false;
+                    cx.observe_window_activation(w, move |_, w, _| {
+                        if !recorded && w.is_window_active() {
+                            recorded = true;
+                            let moved = w.bounds() != initial_bounds;
+                            tracing::info!(target:"platform.window", moved, "First activation bounds checked");
+                        }
+                    }).detach();
                     let shown = HasWindowHandle::window_handle(w)
                         .is_ok_and(|h| isola_platform::show_window(h, true));
                     cx.notify();
@@ -159,6 +180,8 @@ pub fn run(
                 icon.reflect_precision(precise);
             }
             let menu = tray.clone();
+            let opened = settings.clone();
+            let latest = current.clone();
             cx.spawn(async move |cx| {
                 while let Ok(event) = updates.recv().await {
                     let p = match event {
@@ -166,8 +189,9 @@ pub fn run(
                         Event::Alarm(data, strength) => {
                             if handle
                                 .update(cx, |view, window, cx| {
+                                    let duration = data.shake_ms;
                                     alarms.replace(data);
-                                    view.content_changed(strength, window, cx)
+                                    view.content_changed(strength, duration, window, cx)
                                 })
                                 .is_err()
                             {
@@ -179,7 +203,7 @@ pub fn run(
                             if handle
                                 .update(cx, |view, window, cx| {
                                     watch.replace(data);
-                                    view.content_changed(0, window, cx)
+                                    view.content_changed(0, 0, window, cx)
                                 })
                                 .is_err()
                             {
@@ -195,7 +219,7 @@ pub fn run(
                                         isola_runtime::notice::Motion::Shake(n) => n,
                                         _ => 0,
                                     };
-                                    view.content_changed(strength, window, cx)
+                                    view.content_changed(strength, 420, window, cx)
                                 })
                                 .is_err()
                             {
@@ -215,6 +239,13 @@ pub fn run(
                             continue;
                         }
                     };
+                    latest.replace(p.clone());
+                    if let Some(h) = opened.get() {
+                        let _ = h.update(cx, |v, _, cx| {
+                            v.prefs = p.clone();
+                            cx.notify();
+                        });
+                    }
                     if let Some(icon) = &menu {
                         icon.reflect_precision(p.time.milliseconds);
                     }
@@ -230,6 +261,21 @@ pub fn run(
             let mut visible = true;
             while let Ok(action) = desktop.actions.recv().await {
                 let next = match action {
+                    DesktopAction::Settings => {
+                        if !settings.get().is_some_and(|h| h.update(cx, |_, w, _| w.activate_window()).is_ok()) {
+                            let tx = monitor.commands.clone();
+                            let prefs = current.borrow().clone();
+                            let options = cx.update(|cx| SettingsWindow::options(cx));
+                            let result = cx.open_window(options, move |w, cx| {
+                                cx.new(|cx| SettingsWindow::new(prefs, tx, w, cx))
+                            }).await;
+                            match result {
+                                Ok(h) => settings.set(Some(h)),
+                                Err(_) => tracing::warn!(target:"platform.window","Settings window unavailable"),
+                            }
+                        }
+                        continue;
+                    }
                     DesktopAction::Reload => {
                         let _ = monitor.commands.send(Signal::Reload);
                         continue;

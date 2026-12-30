@@ -10,7 +10,7 @@ pub use console::console_interrupts;
 #[cfg(windows)]
 pub use desktop::{
     Desktop, DesktopAction, Tray, mark_ready, notify_preferences, notify_running, place_window,
-    ready, request_stop, running, show_window,
+    primary_scale, ready, request_stop, running, show_window,
 };
 #[cfg(windows)]
 pub use windows::{animations_enabled, clip_window, quiet_mode};

@@ -24,6 +24,7 @@ pub fn register_components<P: AsRef<time::Time> + 'static>(
             time::features::alarm::view::Alarms::new(alarms, alarm_send),
             time::features::stopwatch::view::Stopwatch {
                 state: watch,
+                buttons: std::cell::RefCell::new(isola_ui::Tween::new(0.)),
                 expansion: std::cell::RefCell::new(isola_ui::Tween::new(0.)),
                 previous: Default::default(),
                 scroll: Default::default(),

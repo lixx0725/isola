@@ -136,6 +136,9 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
         .nth(index)
         .map(|(_, k, v)| (k, v))
     }
+    fn release_takeover(&self) {
+        self.alarms.collapse();
+    }
     fn takeover(&self, source: Option<&str>) -> bool {
         source == Some("alarm") && self.show_alarm && self.alarms.ringing()
     }

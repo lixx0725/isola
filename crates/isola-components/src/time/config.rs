@@ -177,6 +177,21 @@ impl Time {
         {
             reject(Self::TABS);
         }
+        if self.alarm.shake_ms().is_none() {
+            reject(Alarm::SHAKE_DURATION);
+        }
+        if !matches!(seconds(&self.alarm.focus_duration), Some(1..=120)) {
+            reject(Alarm::FOCUS_DURATION);
+        }
+        if !matches!(seconds(&self.alarm.compact_duration), Some(1..=3600)) {
+            reject(Alarm::COMPACT_DURATION);
+        }
+        if !matches!(seconds(&self.alarm.snooze), Some(1..=3600)) {
+            reject(Alarm::SNOOZE);
+        }
+        if !matches!(seconds(&self.alarm.shake_interval), Some(1..=60)) {
+            reject(Alarm::SHAKE_INTERVAL);
+        }
         if self.alarm.advance != "0s" && !matches!(seconds(&self.alarm.advance), Some(1..=3600)) {
             reject(Alarm::ADVANCE);
         }
@@ -214,6 +229,25 @@ impl Time {
 #[settings(path = "time.alarm")]
 #[serde(default, deny_unknown_fields)]
 pub struct Alarm {
+    /// 整岛震动持续时间。支持 200ms 到 1200ms。
+    #[setting(cli,title="闹钟震动时长",editor=Editor::Text)]
+    pub shake_duration: String,
+    /// 每批提醒是否在独占期间追加一次震动。
+    #[setting(cli,title="闹钟补震一次",editor=Editor::Toggle)]
+    pub repeat_shake: bool,
+    /// 独占提醒时长，使用真实时间。
+    #[setting(cli,title="独占提醒时长",editor=Editor::Text)]
+    pub focus_duration: String,
+    /// 收起前停留，使用真实时间。
+    #[setting(cli,title="收起前停留",editor=Editor::Text)]
+    pub compact_duration: String,
+    /// 稍后提醒间隔，使用真实时间。
+    #[setting(cli,title="稍后提醒间隔",editor=Editor::Text)]
+    pub snooze: String,
+    /// 再次震动间隔，使用真实时间。
+    #[setting(cli,title="再次震动间隔",editor=Editor::Text)]
+    pub shake_interval: String,
+
     /// 到点前显示附属预告，0s 关闭。
     #[setting(cli,title="提前预告",editor=Editor::Text)]
     pub advance: String,
@@ -221,11 +255,26 @@ pub struct Alarm {
     #[setting(cli,title="启用闹钟",editor=Editor::Toggle)]
     pub enabled: bool,
 }
+impl Alarm {
+    /// 限制持续时间，避免矫正无效配置时遗漏定时器。
+    pub fn shake_ms(&self) -> Option<u64> {
+        let d =
+            Duration::try_from(self.shake_duration.parse::<jiff::SignedDuration>().ok()?).ok()?;
+        (d.subsec_nanos().is_multiple_of(1_000_000) && (200..=1200).contains(&d.as_millis()))
+            .then_some(d.as_millis() as u64)
+    }
+}
 impl Default for Alarm {
     fn default() -> Self {
         Self {
             enabled: true,
             advance: "5m".into(),
+            shake_duration: "600ms".into(),
+            repeat_shake: true,
+            focus_duration: "15s".into(),
+            compact_duration: "60s".into(),
+            snooze: "5m".into(),
+            shake_interval: "5s".into(),
         }
     }
 }

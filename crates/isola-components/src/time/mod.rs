@@ -2,7 +2,7 @@
 mod config;
 pub mod features;
 pub use config::Time;
-pub use config::{Tab, seconds};
+pub use config::{Alarm as AlarmPreferences, Tab, seconds};
 mod readout;
 pub use readout::Readout;
 #[cfg(windows)]

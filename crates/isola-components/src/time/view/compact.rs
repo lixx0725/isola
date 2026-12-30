@@ -1,6 +1,6 @@
 //! 时间组件独立决定内容、测量与刷新。
 use super::TimeComponent;
-use gpui::{AnyElement, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Window, div, prelude::*, px};
 use isola_core::component::Refresh;
 use isola_ui::{
     theme::Theme,
@@ -37,27 +37,12 @@ impl TimeComponent {
     /// 用实际字体测量所有数字，毫秒模式预留三位，避免聚焦切换后数字被截断。
     fn measured_width(&self, window: &Window, theme: &Theme, size: f32) -> f32 {
         let precise = self.readout.milliseconds;
-        let mut font = gpui::font(theme.font.clone());
-        font.weight = theme.weight;
-        let mut width = if precise { 112f32 } else { 76f32 };
-        for digit in '0'..='9' {
-            let pair = format!("{digit}{digit}");
-            let mut label = format!("{pair}:{pair}:{pair}");
-            if precise {
-                label.push_str(&format!(".{pair}{digit}"));
-            }
-            let run = gpui::TextRun {
-                font: font.clone(),
-                len: label.len(),
-                color: rgb(theme.foreground).into(),
-                ..Default::default()
-            };
-            let line = window
-                .text_system()
-                .shape_line(label.into(), px(size), &[run], None);
-            width = width.max(f32::from(line.width).ceil());
-        }
-        width
+        let pattern = if precise { "00:00:00.000" } else { "00:00:00" };
+        isola_ui::controls::readout_width(window, theme, pattern, size).max(if precise {
+            112.
+        } else {
+            76.
+        })
     }
 }
 impl Compact for TimeComponent {
