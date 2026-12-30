@@ -13,6 +13,7 @@ impl<P: Appearance> Island<P> {
     ) {
         self.hover = None;
         self.preview = None;
+        self.pending = None;
         let previous = self.last_press.replace(id);
         let Some(view) = self.owner(id) else { return };
         let focusable = self.prefs.focus_enabled() && view.focus(id.source).is_some();
@@ -20,7 +21,7 @@ impl<P: Appearance> Island<P> {
         match crate::input::gesture(previous, id, double, focusable, panel) {
             crate::input::Gesture::Focus => {
                 if self.solo.toggle(id, focusable) {
-                    // 设计约定：首击已响应。双击成立后立即撤掉首击弹层，不再播放淡出。
+                    // 设计约定：首击可能已响应。双击成立后立即撤掉首击弹层，不再播放淡出。
                     self.last_press = None;
                     self.opened = None;
                     self.popup = None;
@@ -29,6 +30,19 @@ impl<P: Appearance> Island<P> {
                     window.focus(&self.focus, cx);
                     self.relayout(window);
                 }
+            }
+            crate::input::Gesture::Wait => {
+                let delay = cx.background_executor().timer(crate::input::CLICK_CONFIRM);
+                self.pending = Some(cx.spawn_in(window, async move |this, cx| {
+                    delay.await;
+                    let _ = this.update_in(cx, |s, w, cx| {
+                        s.pending = None;
+                        if s.last_press == Some(id) && s.presented {
+                            s.open_panel(id, w, cx);
+                            cx.notify();
+                        }
+                    });
+                }));
             }
             crate::input::Gesture::Panel => self.open_panel(id, window, cx),
             crate::input::Gesture::Ignore => {}
@@ -55,28 +69,45 @@ impl<P: Appearance> Island<P> {
     /// 跨越岛与摘要的间隙时用同一个可取消任务，防止晚到的回调重新打开。
     pub(super) fn hover(&mut self, id: Target, inside: bool, cx: &mut Context<Self>) {
         let options = self.prefs.preview_options();
-        if self.opened.is_some() || !options.enabled {
+        if self.pending.is_some() || self.opened.is_some() || !options.enabled {
+            return;
+        }
+        // 旧目标的离开事件可能晚于新目标的进入，不允许它关掉新摘要。
+        if !inside
+            && (self.preview.is_some_and(|active| active != id)
+                || self.hover.as_ref().is_some_and(|(owner, _)| *owner != id))
+        {
             return;
         }
         self.hover = None;
-        if inside && self.preview == Some(id) {
+        if inside && self.preview.is_some() {
+            if self.preview != Some(id) && self.visible(id) {
+                self.preview = Some(id);
+                cx.notify();
+            }
             return;
         }
-        let delay = if inside {
-            options.delay
-        } else {
-            options.dismiss_delay
+        if !inside && self.preview.is_none() {
+            return;
+        }
+        let Some(preview) = self.owner(id).and_then(|v| v.preview(id.source)) else {
+            return;
         };
-        let timer = cx.background_executor().timer(delay.get());
-        self.hover = Some(cx.spawn(async move |this, cx| {
-            timer.await;
-            let _ = this.update(cx, |s, cx| {
-                if s.visible(id) && s.opened.is_none() && s.prefs.preview_options().enabled {
-                    s.preview = inside.then_some(id);
-                    cx.notify();
-                }
-            });
-        }));
+        let delay = preview.timing().delay(inside, options);
+        let timer = cx.background_executor().timer(delay);
+        self.hover = Some((
+            id,
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |s, cx| {
+                    s.hover = None;
+                    if s.visible(id) && s.opened.is_none() && s.prefs.preview_options().enabled {
+                        s.preview = inside.then_some(id);
+                        cx.notify();
+                    }
+                });
+            }),
+        ));
     }
     /// 退出编辑、关闭弹出层、解除聚焦按顺序处理。
     pub(super) fn key(&mut self, e: &gpui::KeyDownEvent, w: &Window, cx: &mut Context<Self>) {
@@ -99,7 +130,10 @@ impl<P: Appearance> Island<P> {
         if action == isola_core::input::Edit::Cancel {
             self.hover = None;
             self.last_press = None;
-            if self.opened.take().is_none() && self.preview.take().is_none() {
+            if self.pending.take().is_none()
+                && self.opened.take().is_none()
+                && self.preview.take().is_none()
+            {
                 if self.solo.active().is_none() {
                     return;
                 }

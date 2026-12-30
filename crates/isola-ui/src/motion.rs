@@ -1,5 +1,13 @@
 //! 按真实时间采样。反向时从当前值开始，绝不按帧计数。
 use std::time::Instant;
+/// 分离层展开时长。
+pub const ENTER_MS: f32 = 160.;
+/// 分离层收起时长。
+pub const EXIT_MS: f32 = 140.;
+/// 主体宽度与内部读数同步变化。
+pub const RESIZE_MS: f32 = 240.;
+/// 页签指示器可中断的过渡时长。
+pub const TAB_MS: f32 = 200.;
 /// 单一逻辑量的缓动，调用者决定何时停止帧请求。
 pub struct Tween {
     /// 本段起点。

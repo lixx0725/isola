@@ -41,9 +41,9 @@ impl<P: Appearance> Render for Island<P> {
         let duration = if !self.animate {
             0.
         } else if target.is_none() {
-            150.
+            motion::EXIT_MS
         } else {
-            115.
+            motion::ENTER_MS
         };
         self.fade
             .target(if target.is_some() { 1. } else { 0. }, duration, now);
@@ -51,8 +51,11 @@ impl<P: Appearance> Render for Island<P> {
         if alpha == 0. && target.is_none() {
             self.popup = None
         }
-        self.extent
-            .target(self.row.width, if self.animate { 240. } else { 0. }, now);
+        self.extent.target(
+            self.row.width,
+            if self.animate { motion::RESIZE_MS } else { 0. },
+            now,
+        );
         let (width, resizing) = self.extent.sample(now);
         self.clip_width = if resizing {
             self.clip_width.max(self.row.width)
@@ -110,6 +113,7 @@ impl<P: Appearance> Render for Island<P> {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .active(|s| s.bg(rgba(0xffffff20)))
                 .when(self.solo.active().is_none(), |s| {
                     s.hover(|s| s.bg(rgba(0xffffff10)))
                 })
@@ -183,6 +187,7 @@ impl<P: Appearance> Render for Island<P> {
                         .h(px(height))
                         .rounded(px(diameter / 2.))
                         .bg(rgb(self.theme.surface))
+                        .overflow_hidden()
                         .opacity(alpha)
                         .child(content);
                     if summary && target.is_some() {

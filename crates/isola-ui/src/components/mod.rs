@@ -111,6 +111,10 @@ pub trait Panel {
 }
 /// 只在组件主动提供预览时由宿主接入，时间不使用悬停摘要。
 pub trait Preview {
+    /// 仅提供策略，等待与取消仍由外壳负责。
+    fn timing(&self) -> crate::input::PreviewTiming {
+        Default::default()
+    }
     /// 不得发起网络请求或改变任务状态。
     fn render_preview(&self, cx: &RenderContext<'_>) -> AnyElement;
 }

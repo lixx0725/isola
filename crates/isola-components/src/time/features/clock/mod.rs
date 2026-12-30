@@ -1,7 +1,12 @@
 //! 日期、主读数、毫秒和刻度共用本帧时间。尾数单独按基线排列，避免切换时整行缩放。
 use crate::time::Readout;
 use gpui::{AnyElement, Bounds, canvas, div, fill, point, prelude::*, px, rgb, size};
-use isola_ui::{components::RenderContext, controls::Switch, theme::TextStyleExt};
+use isola_ui::{
+    components::RenderContext,
+    controls::Switch,
+    templates::{Header, PanelTemplate},
+    theme::TextStyleExt,
+};
 
 /// 使用一张画布绘制六十格。每五秒加高，当前秒用浅橙色区分。
 fn ruler(second: i8, accent: u32, current: u32) -> impl IntoElement {
@@ -44,19 +49,16 @@ pub(crate) fn render(
 ) -> AnyElement {
     let now = cx.now();
     let switch = Switch::new("milliseconds", "显示毫秒", position).render(move || toggle());
-    let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(28.))
-        .caption(cx.theme)
-        .child(format!(
+    let header = Header::default()
+        .left(format!(
             "{} 月 {} 日  {}",
             now.month(),
             now.day(),
             now.strftime("%a")
         ))
-        .child(switch);
+        .right(switch)
+        .render()
+        .caption(cx.theme);
     let digits = div()
         .flex()
         .items_baseline()
@@ -81,23 +83,15 @@ pub(crate) fn render(
                     .child(format!(".{:03}", now.millisecond())),
             )
         });
-    div()
-        .size_full()
-        .flex()
+    let body = isola_ui::templates::centered(digits)
         .flex_col()
-        .justify_between()
-        .px(px(17.))
+        .gap(px(10.))
+        .child(ruler(now.second(), cx.theme.accent, cx.theme.current_tick));
+    PanelTemplate::new(body)
+        .header(header)
+        .render()
+        .px(px(16.))
         .pt(px(10.))
-        .pb(px(17.))
-        .child(header)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(10.))
-                .child(digits)
-                .child(ruler(now.second(), cx.theme.accent, cx.theme.current_tick)),
-        )
+        .pb(px(6.))
         .into_any_element()
 }

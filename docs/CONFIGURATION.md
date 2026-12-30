@@ -63,3 +63,7 @@ isola cfg tz --unset
 isola/src/settings/preferences.rs 是唯一根快照，isola/src/config/ 仅负责编解码、文件锁和事务。time/config.rs、isola-ui/src/config.rs、isola-runtime/src/config.rs、isola-core/src/services/config.rs 分别定义局部设置。时间组件只通过 AsRef<Time> 获得局部投影。配置持久化键保持不变。
 
 带 usize 的枚举项用 #[setting(min=1,max=5,default=2)] 声明参数，默认值超界时派生失败。isola cfg notification.shake on 会选用默认强度 2，on 4 显式设置。交互式输入空行仍然取消。范围帮助来自 SettingValue::OPTIONS 对应的派生常量。当前只开放小写无参选项和单 usize 参数，未实现任意复合表单。
+
+## 第三批交互参数
+
+沿用 Setting 的 ui、cli、quick 和 internal 标记。TOML 使用原字段，不新增用户数据，不需要迁移。单击确认、控件反馈及过渡时长是内部设计参数。Preview 的全局 delay 和 dismiss_delay 为基准，默认 260ms 和 180ms。倒计时分别提前 40ms 和 80ms，缩短后最低 100ms。全局设置已短于 100ms 时沿用原值。关闭预览对所有来源生效。

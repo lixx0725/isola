@@ -21,8 +21,8 @@ pub(crate) struct TimeComponent {
     pages: Vec<Tab>,
     /// 页签事件仅修改本地导航。
     selected: Rc<Cell<Tab>>,
-    /// 只记录切页时刻，业务状态不随过渡重建。
-    transition: Rc<Cell<Option<std::time::Instant>>>,
+    /// 记录可反向的导航位置，业务状态不随过渡重建。
+    transition: Rc<std::cell::RefCell<isola_ui::Tween>>,
     /// 倒计时的展示与输入。
     timer: TimerView,
 }
@@ -47,7 +47,7 @@ impl TimeComponent {
             toggle: Rc::new(toggle),
             pages: vec![],
             selected: Rc::new(Cell::new(Tab::Clock)),
-            transition: Rc::new(Cell::new(None)),
+            transition: Rc::new(std::cell::RefCell::new(isola_ui::Tween::new(0.))),
             timer: TimerView::new(state, send),
         }
     }
@@ -68,13 +68,17 @@ impl<P: AsRef<Time>> Component<P> for TimeComponent {
         let prefs = cx.preferences.as_ref();
         self.precision.target(
             f32::from(prefs.milliseconds),
-            240.,
+            isola_ui::motion::RESIZE_MS,
             std::time::Instant::now(),
         );
         self.readout.milliseconds = prefs.milliseconds;
         self.timer
             .configure(&prefs.timer, cx.services.time().frozen);
-        self.pages = prefs.pages().collect();
+        let pages: Vec<_> = prefs.pages().collect();
+        if pages != self.pages {
+            self.pages = pages;
+            self.reset_indicator();
+        }
         // 保留当前页身份供外壳检查。下一次打开时 select 会根据入口重新定位。
     }
     fn deactivate(&mut self) {
@@ -132,8 +136,25 @@ impl<P: AsRef<Time>> View<P> for TimeComponent {
                 Tab::Clock
             },
         );
+        self.reset_indicator();
     }
     fn key(&self, event: isola_core::input::Edit, frozen: bool) -> bool {
-        self.selected.get() == Tab::Timer && self.timer.key(event, frozen)
+        // 编辑器先消费方向键与 Tab，未编辑时方向键才交给页签。
+        if self.selected.get() == Tab::Timer && self.timer.key(event, frozen) {
+            return true;
+        }
+        let Some(i) = self.pages.iter().position(|t| *t == self.selected.get()) else {
+            return false;
+        };
+        let Some(target) = isola_ui::input::navigate(event, i, self.pages.len()) else {
+            return false;
+        };
+        self.selected.set(self.pages[target]);
+        self.transition.borrow_mut().target(
+            target as f32,
+            isola_ui::motion::TAB_MS,
+            std::time::Instant::now(),
+        );
+        true
     }
 }

@@ -8,10 +8,10 @@
 |---|---|---|
 | 新增内置组件 | isola-components/src/lib.rs 的 register_components → isola-core/src/component/registry.rs | 注册一次，描述符 ID 唯一。activate、update 和 deactivate 只按启停边沿分配或释放资源 |
 | 常驻与临时读数 | time/view/mod.rs → isola-ui/src/island/mod.rs 的 items、relayout | 主体 source 为空，附属名稳定。顺序变化不改变身份。当前 accessory 从零连续枚举，首个 None 结束，新增第二项前覆盖第一项隐藏的场景 |
-| 双击 | island/input.rs 的 press → View::focus → FocusState → relayout → island/render.rs | 只有同一 ItemId 的双击才能切换。首击立即响应，第二击切换聚焦并撤销弹层 |
+| 双击 | island/input.rs 的 press → View::focus → FocusState → relayout → island/render.rs | 只有同一 ItemId 的双击才能切换。有冲突时等待 120ms，第二击切换聚焦并撤销弹层 |
 | 聚焦内容 | time/view/compact.rs 与 time/features/timer/view.rs 的 Focus 实现 | 各自实现宽度、内容和刷新。系统约束高度。只读同一帧快照，禁止通过渲染启动或修改任务 |
 | 面板 | open_panel → View::select → keep_panel → time/view/panel.rs | PanelSession 记住点击来源，页面由组件保存。Preview 必须有可见目标，Panel 只要求组件和当前页有效。仅由活动任务提供的页失效就关闭 |
-| 键盘与滚轮 | isola-ui/src/input.rs → controls::time_segments → isola-core/src/input.rs | 分段动作由 Segments 消费。回车交给业务。编辑中 Esc 撤销，下一次才关闭面板。修饰快捷键留给后续路由 |
+| 键盘与滚轮 | isola-ui/src/input.rs → controls::time_segments → isola-core/src/input.rs | 编辑时 Segments 消费方向键与循环 Tab。未编辑时方向键可切页。回车交给业务。编辑中 Esc 撤销，下一次才关闭面板。修饰快捷键留给后续路由 |
 | 到期 | isola/src/app/runtime.rs → countdown.rs → desktop.rs → Island::content_changed | 操作异步提交。时间线独立。结束只撤回本任务的提醒，不清除同组件其他来源 |
 
 ## 最小扩展步骤
@@ -38,3 +38,11 @@
 - A04 在聚焦期间取消任务、禁用组件、关闭全局聚焦，确认恢复常驻布局。普通窗口失焦只关闭面板。
 - A11 测数字替换、两位自动选段、边界、Shift 步进、清空和连续 Esc。界面聚焦与系统键盘焦点分别验证。
 - A14 在不同系统双击时限下快速切换，观察单击响应和第二击是否立即清除面板。检查 38 与 44 逻辑像素高度下的分离卡片位置和缩放。
+
+## 从一个元素开始
+
+1. 现有外壳提供背景、定位与生命周期。可直接返回任意 GPUI 元素，也可给 templates::PanelTemplate::new 传一个 div。模板仅要求主体，不用填空头尾。
+2. 顶部需要快捷操作时，把一组按钮放入一个 div，传给 Header::right。其他位置同样接收任意元素。没有 Actions 槽，操作组和读数一起排版。时钟页演示开关，倒计时设置页演示图标按钮。
+3. 多页共享底栏时参考 time/view/panel.rs。外层固定 tab_bar，内层只管当前页。导航接收内容和位置，选中身份和 Tween 留在调用方，页签重排后重新对齐。指示器按索引采样，反向切换从当前位置继续。
+4. controls::pill 的 Pill 默认提供次级外观与悬停、按压反馈。可以只替换 respond，或直接在返回元素上附加原生样式。TimerView::actions 演示一份动作在两个场景的不同反馈。自定义元素也可以单独使用 feedback。可点击控件需要稳定且互不冲突的 ID。
+5. 延迟由外壳持有，Preview::timing 只声明时间偏好。不要在组件里另起悬停计时线程。变更可见性、失焦或换源时检查旧任务取消。

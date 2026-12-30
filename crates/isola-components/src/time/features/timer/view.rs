@@ -5,10 +5,13 @@ use super::{
     draft::{Draft, display, draft as new_draft, total},
 };
 use crate::time::config::{Timer, seconds};
-use gpui::{AnyElement, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, div, prelude::*, px, rgb};
 use isola_core::component::Refresh;
+use isola_ui::controls::Pill;
 use isola_ui::{
     components::{Compact, Focus, Panel, Preview, RenderContext},
+    controls,
+    templates::{Header, PanelTemplate},
     theme::{TextStyleExt, Theme},
 };
 use std::{
@@ -29,7 +32,7 @@ pub(crate) struct TimerView {
     /// 默认时长变化时更新未编辑草稿。
     initial: u32,
     /// 已校验并转换的预设。
-    presets: Vec<u32>,
+    presets: Rc<[u32]>,
     /// 向宿主提交意图。
     send: Rc<dyn Fn(Action, bool)>,
 }
@@ -42,7 +45,7 @@ impl TimerView {
             frozen: false,
             enabled: false,
             initial: 0,
-            presets: vec![],
+            presets: Rc::from([]),
             send: Rc::new(send),
         }
     }
@@ -137,30 +140,13 @@ impl TimerView {
         theme: &Theme,
         label: &'static str,
         action: Action,
-        primary: bool,
-        disabled: bool,
+        style: Pill,
     ) -> impl IntoElement + use<> {
         let send = self.send.clone();
         let frozen = self.frozen;
-        div()
-            .id(label)
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .h(px(27.))
-            .px(px(14.))
-            .text_size(px(12.))
-            .whitespace_nowrap()
-            .bg(rgb(if primary { theme.accent } else { theme.control }))
-            .when(primary, |s| s.text_color(rgb(theme.surface)))
+        controls::pill(label, theme, style, move || send(action, frozen))
+            .w(px(if style.primary { 80. } else { 72. }))
             .child(label)
-            .when(disabled, |s| s.opacity(0.4))
-            .when(!disabled, |s| {
-                s.cursor_pointer()
-                    .hover(|s| s.opacity(0.82))
-                    .on_click(move |_, _, _| send(action, frozen))
-            })
     }
     /// 加时只在完整面板提供，预览不重复读数。
     fn actions(&self, cx: &RenderContext<'_>, full: bool) -> gpui::Div {
@@ -172,6 +158,10 @@ impl TimerView {
             State::Idle => return self.presets(cx.theme),
         };
         let done = matches!(state, State::Completed(_));
+        let mut style = Pill::default();
+        if !full {
+            style.respond = |s| s.active(|p| p.opacity(0.68));
+        }
         div()
             .flex()
             .items_center()
@@ -181,19 +171,28 @@ impl TimerView {
                 cx.theme,
                 if done { "完成" } else { "取消" },
                 Action::Cancel,
-                false,
-                false,
+                style,
+            ))
+            .child(self.button(
+                cx.theme,
+                label,
+                action,
+                Pill {
+                    primary: true,
+                    ..style
+                },
             ))
             .when(full && !done, |d| {
                 d.child(self.button(
                     cx.theme,
                     "+1 分钟",
                     Action::Extend,
-                    false,
-                    !state.can_extend(cx.frame.business.elapsed),
+                    Pill {
+                        disabled: !state.can_extend(cx.frame.business.elapsed),
+                        ..style
+                    },
                 ))
             })
-            .child(self.button(cx.theme, label, action, true, false))
     }
     /// 默认四项与开始同行。已有六项配置保留原顺序，长标签用两排避免截断。
     fn presets(&self, theme: &Theme) -> gpui::Div {
@@ -219,55 +218,54 @@ impl TimerView {
         let columns = if wide { 3 } else { 6 };
         let mut presets = div().flex().flex_col().flex_1().gap(px(2.));
         for (line, group) in labels.chunks(columns).enumerate() {
-            presets = presets.child(div().flex().justify_between().children(
-                group.iter().enumerate().map(|(j, label)| {
-                    let i = line * columns + j;
-                    let n = self.presets[i];
-                    let draft = self.draft.clone();
-                    div()
-                        .id(("preset", i))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(rgb(theme.control))
-                        .h(px(if wide { 19. } else { 27. }))
-                        .px(px(if self.presets.len() > 4 { 3. } else { 5. }))
-                        .text_size(px(if wide {
-                            10.
-                        } else if self.presets.len() > 4 {
-                            10.5
-                        } else {
-                            11.
-                        }))
-                        .whitespace_nowrap()
-                        .text_color(rgb(if n == current {
-                            theme.accent
-                        } else {
-                            theme.foreground
-                        }))
-                        .hover(|s| s.bg(rgba(0xffffff24)))
-                        .child(label.clone())
-                        .on_click(move |_, w, _| {
-                            draft.replace(new_draft(n));
-                            w.refresh()
-                        })
-                }),
-            ));
+            let draft = self.draft.clone();
+            let values = &self.presets;
+            let items = group.iter().enumerate().map(|(j, label)| {
+                let i = line * columns + j;
+                let size = if wide {
+                    10.
+                } else if labels.len() > 4 {
+                    10.5
+                } else {
+                    11.
+                };
+                let content = div()
+                    .flex()
+                    .items_center()
+                    .h(px(if wide { 19. } else { 27. }))
+                    .text_size(px(size))
+                    .child(label.clone());
+                (i, values[i] == current, content)
+            });
+            let options = values.clone();
+            presets = presets.child(controls::choice_group("preset", theme, items, move |i| {
+                draft.replace(new_draft(options[i]));
+            }));
         }
         div()
             .flex()
             .items_center()
-            .gap(px(if self.presets.len() > 4 { 10. } else { 24. }))
-            .child(presets)
-            .child(self.button(
-                theme,
-                "开始",
-                Action::Start(current.into()),
-                true,
-                current == 0,
-            ))
+            .justify_center()
+            .gap(px(8.))
+            .when(!labels.is_empty(), |s| s.child(presets))
+            .child(
+                controls::pill(
+                    "start",
+                    theme,
+                    Pill {
+                        primary: true,
+                        disabled: current == 0,
+                        ..Default::default()
+                    },
+                    {
+                        let send = self.send.clone();
+                        let frozen = self.frozen;
+                        move || send(Action::Start(current.into()), frozen)
+                    },
+                )
+                .w(px(56.))
+                .child("开始"),
+            )
     }
 }
 impl Compact for TimerView {
@@ -309,14 +307,14 @@ impl Compact for TimerView {
     }
 }
 impl Preview for TimerView {
+    fn timing(&self) -> isola_ui::input::PreviewTiming {
+        isola_ui::input::PreviewTiming {
+            show_earlier: 40,
+            hide_earlier: 80,
+        }
+    }
     fn render_preview(&self, cx: &RenderContext<'_>) -> AnyElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(self.actions(cx, false))
-            .into_any_element()
+        isola_ui::templates::centered(self.actions(cx, false)).into_any_element()
     }
 }
 impl Panel for TimerView {
@@ -328,55 +326,44 @@ impl Panel for TimerView {
             State::Completed(_) => "已完成",
             State::Idle => "倒计时",
         };
-        let draft = self.draft.clone();
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .h(px(28.))
-            .caption(cx.theme)
-            .child(title)
-            .when(!self.visible(), |d| {
-                d.child(
-                    div()
-                        .id("timer-reset")
-                        .size(px(27.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgb(cx.theme.control))
-                        .text_size(px(17.))
-                        .text_color(rgb(cx.theme.foreground))
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.8))
-                        .child("↺")
-                        .on_click(move |_, w, _| {
-                            draft.replace(new_draft(0));
-                            w.refresh()
-                        }),
-                )
-            });
-        let digits = if self.visible() {
-            div()
-                .text_size(px(36.))
-                .line_height(px(46.))
-                .child(self.label(cx))
-        } else {
-            isola_ui::controls::time_segments("timer-part", &self.draft, cx.theme)
-        };
-        div()
+        let body = div()
             .size_full()
             .flex()
             .flex_col()
-            .justify_between()
-            .px(px(17.))
-            .pt(px(10.))
-            .pb(px(12.))
-            .child(header)
-            .child(div().flex().justify_center().child(digits))
-            .child(self.actions(cx, true))
-            .into_any_element()
+            .items_center()
+            .justify_center();
+        let panel = if self.visible() {
+            // 设计约定：状态、读数和操作作为一个整体，主操作固定在视觉中心。
+            let done = matches!(state, State::Completed(_));
+            PanelTemplate::new(
+                body.gap(px(9.))
+                    .child(
+                        div()
+                            .caption(cx.theme)
+                            .when(done, |s| s.text_color(rgb(cx.theme.success)))
+                            .child(title),
+                    )
+                    .child(div().headline(38.).child(self.label(cx)))
+                    .child(self.actions(cx, true)),
+            )
+        } else {
+            let draft = self.draft.clone();
+            let reset = controls::icon_button("timer-reset", "↺", move || {
+                draft.replace(new_draft(0));
+            });
+            let header = Header::default()
+                .left(title)
+                .right(reset)
+                .render()
+                .caption(cx.theme);
+            PanelTemplate::new(
+                body.gap(px(13.))
+                    .child(controls::time_segments("timer-part", &self.draft, cx.theme))
+                    .child(self.presets(cx.theme).w_full()),
+            )
+            .header(header)
+        };
+        panel.render().px(px(16.)).py(px(10.)).into_any_element()
     }
 }
 /// 聚焦使用独占的大读数，外轮廓统一交给主岛。

@@ -57,6 +57,8 @@ pub struct Island<P: Appearance> {
     opened: Option<PanelSession>,
     /// 只配对同一入口的点击，时间和距离由 GPUI 判定。
     last_press: Option<Target>,
+    /// 释放句柄即取消尚未确认的首击。
+    pending: Option<Task<()>>,
     /// 主体目标高度（逻辑像素），绘制与裁剪一起使用。
     height: f32,
     /// 双击后仅保留这一项。
@@ -64,7 +66,7 @@ pub struct Island<P: Appearance> {
     /// 临时摘要。
     preview: Option<Target>,
     /// 取消时同时取消待执行的回调。
-    hover: Option<Task<()>>,
+    hover: Option<(Target, Task<()>)>,
     /// 退出过渡期间保留原内容。
     popup: Option<Popup>,
     /// 弹出层透明度。
@@ -95,16 +97,19 @@ impl<P: Appearance> Island<P> {
         let theme = Theme::new(cx, prefs.family());
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
+                view.pending = None;
                 view.last_press = None;
-                if view.opened.take().is_some() {
-                    cx.notify();
-                }
+                view.hover = None;
+                view.preview = None;
+                view.opened = None;
+                cx.notify();
             }
         })
         .detach();
         let mut island = Self {
             opened: None,
             last_press: None,
+            pending: None,
             height: BAR,
             solo: FocusState::default(),
             preview: None,
@@ -178,6 +183,7 @@ impl<P: Appearance> Island<P> {
             self.opened = None;
         }
         if self.last_press.is_some_and(|id| !self.visible(id)) {
+            self.pending = None;
             self.last_press = None;
         }
         // 暂停与继续只切换按钮。仍在悬停时保留摘要，已开始的离开计时照常运行。
@@ -253,6 +259,7 @@ impl<P: Appearance> Island<P> {
         let switched = self.services.time().frozen != services.time().frozen;
         self.services = services;
         if switched {
+            self.pending = None;
             self.last_press = None;
             self.solo.clear();
             self.popup = None;
@@ -274,6 +281,7 @@ impl<P: Appearance> Island<P> {
     pub fn set_presented(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.presented = shown;
         if !shown {
+            self.pending = None;
             self.last_press = None;
             self.hover = None;
             self.preview = None;
@@ -293,7 +301,10 @@ impl<P: Appearance> Island<P> {
         if next.family() != self.prefs.family() {
             self.theme = Theme::new(cx, next.family());
         }
+        self.pending = None;
         self.last_press = None;
+        self.hover = None;
+        self.preview = None;
         self.animate = next.animations();
         self.prefs = next;
         self.rebuild(window);

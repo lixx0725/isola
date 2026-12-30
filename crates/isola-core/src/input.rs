@@ -10,6 +10,11 @@ pub enum Edit {
     Cancel,
     /// 移到前一段。
     Previous,
+    /// Tab 循环切段，反向时从首段回到末段。
+    Cycle {
+        /// Shift 修饰键决定方向。
+        reverse: bool,
+    },
     /// 移到后一段。
     Next,
     /// 调整当前段，带符号且不向邻段进位。
@@ -82,6 +87,13 @@ impl<const N: usize> Segments<N> {
                 self.selected = None;
                 self.pending = false;
             }
+            Edit::Cycle { reverse } => self.select(if reverse {
+                i.checked_sub(1).unwrap_or(N.saturating_sub(1))
+            } else if i + 1 == N {
+                0
+            } else {
+                i + 1
+            }),
             Edit::Previous => self.select(i.saturating_sub(1)),
             Edit::Next => self.select((i + 1).min(N.saturating_sub(1))),
             Edit::Clear => {
@@ -134,4 +146,19 @@ fn clock_fields_share_one_undo_point() {
     assert!(d.handle(Edit::Cancel));
     assert_eq!(d.parts(), &[12, 34]);
     assert!(!d.handle(Edit::Cancel));
+}
+
+#[test]
+fn tab_wraps_only_during_editing() {
+    let mut d = Segments::new([0, 5, 0], [99, 59, 59]);
+    let cycle = Edit::Cycle { reverse: false };
+    assert!(!d.handle(cycle));
+    d.select(0);
+    d.handle(Edit::Cycle { reverse: true });
+    assert_eq!(d.selected(), Some(2));
+    d.handle(Edit::Digit(3));
+    d.handle(cycle);
+    assert_eq!(d.selected(), Some(0));
+    d.handle(Edit::Cancel);
+    assert_eq!(d.parts(), &[0, 5, 0]);
 }

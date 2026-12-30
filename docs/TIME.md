@@ -1,4 +1,4 @@
-# 时间开发指南 · P1.2 第二批
+# 时间开发指南 · P1.2 第三批
 
 ## 新功能先确定归属
 
@@ -46,7 +46,7 @@ Component 可以没有 Compact，Feature 可以没有 Panel。当前 Feature 是
 
 ## Windows 验收
 
-先执行 isola start。确认 PowerShell 打印 Running 后可直接输入下一条命令。打开时间，进入倒计时。点击时、分、秒任一段输入两位，左右键切段，上下键或滚轮调整，Shift 步进五，删除键清空当前段，Esc 撤销，Enter 开始。检查零秒不能启动。再按下列步骤验证模拟，操作之间等待界面更新。
+先执行 isola start。确认 PowerShell 打印 Running 后可直接输入下一条命令。打开时间，进入倒计时。点击时、分、秒任一段输入两位，左右键切段，Tab 和 Shift+Tab 循环切段，上下键或滚轮调整，Shift 步进五，删除键清空当前段，Esc 撤销，Enter 开始。检查零秒不能启动。再按下列步骤验证模拟，操作之间等待界面更新。
 
 ```powershell
 isola mock time freeze 2027-01-01 07:59:50
