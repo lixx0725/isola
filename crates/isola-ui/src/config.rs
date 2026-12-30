@@ -3,18 +3,15 @@ use isola_core::settings::Editor;
 use serde::{Deserialize, Serialize};
 /// 字体分组与未来阴影等外观设置独立。
 #[derive(
-    Clone,
-    Default,
-    Debug,
-    PartialEq,
-    Deserialize,
-    Serialize,
-    garde::Validate,
-    isola_macros::Settings,
+    Clone, Debug, PartialEq, Deserialize, Serialize, garde::Validate, isola_macros::Settings,
 )]
 #[settings(path = "appearance")]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    /// 只关闭进度绘制，不影响后台任务。
+    #[setting(cli,title="整岛进度",editor=Editor::Toggle)]
+    #[garde(skip)]
+    pub progress: bool,
     /// 使用本机字体。
     #[setting(group)]
     #[garde(dive)]
@@ -133,5 +130,13 @@ pub struct Focus {
 impl Default for Focus {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            progress: true,
+            font: Font::default(),
+        }
     }
 }

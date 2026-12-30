@@ -1,7 +1,7 @@
 //! 每帧只采样一次。弹出层固定，整岛反馈作用于胶囊和其中所有文字。
 //! 性能约定：只合并实际可见形态的刷新需求。render 禁止提交业务动作，任务到期由宿主结算。
 use super::{Appearance, Island, PAD, Popup, WIDTH, surface};
-use crate::{components::RenderContext, layout::GAP, motion, theme::TextStyleExt};
+use crate::{layout::GAP, motion, theme::TextStyleExt, view::RenderContext};
 use gpui::{Window, div, prelude::*, px, rgb, rgba};
 use isola_core::component::Refresh;
 impl<P: Appearance> Render for Island<P> {
@@ -13,6 +13,7 @@ impl<P: Appearance> Render for Island<P> {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e, w, cx| s.key(e, w, cx)));
         if !self.presented || self.row.slots.is_empty() {
+            self.ring = Default::default();
             self.wake = None;
             self.popup = None;
             self.clip_surface(window);
@@ -85,14 +86,15 @@ impl<P: Appearance> Render for Island<P> {
             .items_center()
             .justify_center()
             .child(surface::capsule());
-        let mut outline = isola_core::presentation::Outline::Inherit;
+        let mut winner = None;
         for ((id, view, compact), slot) in self
             .items()
             .filter(|(id, ..)| self.in_row(*id))
             .zip(&self.row.slots)
         {
-            if matches!(outline, isola_core::presentation::Outline::Inherit) {
-                outline = view.outline(id.source, &context);
+            if self.prefs.progress_enabled() {
+                self.ring
+                    .consider(&mut winner, id, view.outline(id.source, &context));
             }
             let content = if self.solo.active() == Some(id)
                 && let Some(f) = view.focus(id.source)
@@ -142,23 +144,25 @@ impl<P: Appearance> Render for Island<P> {
             }
             shell = shell.child(item);
         }
-        // 只取可见项的第一条有效意图。进度在最终尺寸上绘制一次，独立于数字的整秒刷新。
-        if let isola_core::presentation::Outline::Progress {
-            remaining,
-            running,
-            paused,
-        } = outline
-        {
-            let alpha = if paused { 0x70 } else { 0xff };
-            shell = shell.child(crate::controls::outline(
-                remaining,
-                (self.theme.accent << 8) | alpha,
+        let (sample, changing) = self.ring.update(
+            winner,
+            now,
+            self.animate && self.prefs.progress_enabled() && self.solo.active().is_none(),
+        );
+        if changing {
+            next = next.merge(Refresh::Frame);
+        }
+        if let Some((sample, opacity)) = sample {
+            let alpha = if sample.paused { 112. } else { 255. };
+            shell = shell.child(super::outline::outline(
+                sample.remaining,
+                (sample.color << 8) | ((alpha * opacity) as u32),
                 1.6,
             ));
             next = next.merge(crate::motion::progress_refresh(
-                running,
+                sample.running && !sample.paused,
                 self.animate,
-                remaining,
+                sample.remaining,
             ));
         }
         // 设计约定：分离层每帧只绘制一次，独立于触发项的排列与退场。

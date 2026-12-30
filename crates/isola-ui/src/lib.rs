@@ -1,7 +1,7 @@
 //! Windows 视图与独立可测的布局算法。
 #![forbid(unsafe_code)]
-#[cfg(windows)]
-pub mod components;
+#[cfg(any(windows, test))]
+mod arbitration;
 #[cfg(windows)]
 pub mod controls;
 #[cfg(windows)]
@@ -10,6 +10,8 @@ mod island;
 mod layout;
 #[cfg(windows)]
 pub mod theme;
+#[cfg(windows)]
+pub mod view;
 #[cfg(windows)]
 pub use island::{HEIGHT, Island, PAD, WIDTH};
 pub mod config;
@@ -22,3 +24,7 @@ pub use motion::Tween;
 
 #[cfg(windows)]
 pub mod templates;
+
+#[cfg(any(windows, test))]
+#[path = "controls/tab_layout.rs"]
+mod tab_layout;

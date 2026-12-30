@@ -147,3 +147,46 @@ fn frozen_countdown_completes_without_a_window() {
     simulate(&["resume"]);
     assert_eq!(next(), State::Idle);
 }
+
+#[test]
+fn alarm_and_watch_publish_without_rendering() {
+    use isola_components::time::features::{alarm, stopwatch};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let p = config::initialize(&path).unwrap();
+    let (worker, rx) = start(path, p).unwrap();
+    worker
+        .commands
+        .send(Signal::Alarm(alarm::Action::Save(
+            None,
+            alarm::Rule {
+                minute: 600,
+                days: 127,
+            },
+        )))
+        .unwrap();
+    worker
+        .commands
+        .send(Signal::Watch(
+            stopwatch::Action::Start,
+            std::time::Instant::now(),
+        ))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let mut seen = false;
+    loop {
+        match rx.try_recv() {
+            Ok(Event::Alarm(data, n)) => {
+                assert!(!data.failed);
+                assert_eq!(n, 0);
+                seen |= !data.rows.is_empty();
+            }
+            Ok(Event::Watch(w)) => {
+                assert!(seen && w.running());
+                break;
+            }
+            _ => thread::sleep(Duration::from_millis(5)),
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+}

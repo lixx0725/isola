@@ -18,8 +18,6 @@ pub struct Theme {
     pub success: u32,
     /// 次要按钮与预设的表面。
     pub control: u32,
-    /// 高亮当前秒，区别于已经走过的刻度。
-    pub current_tick: u32,
     /// 面板底色。
     pub surface: u32,
 }
@@ -35,7 +33,7 @@ impl Theme {
             accent: 0xff9f0a,
             success: 0x70dabb,
             control: 0x212123,
-            current_tick: 0xffd28b,
+
             surface: 0x101012,
         }
     }

@@ -23,3 +23,18 @@ fn panel_does_not_depend_on_the_clicked_slot() {
     assert!(!page_available(Tab::Timer, &[Tab::Clock], false));
     assert!(!page_available(Tab::Clock, &[], true));
 }
+
+#[test]
+fn custom_tab_order_filters_disabled_tools() {
+    let mut p = Time::default();
+    assert_eq!(
+        p.pages().collect::<Vec<_>>(),
+        [Tab::Clock, Tab::Alarm, Tab::Timer, Tab::Stopwatch]
+    );
+    p.tabs.reverse();
+    p.alarm.enabled = false;
+    assert_eq!(
+        p.pages().collect::<Vec<_>>(),
+        [Tab::Stopwatch, Tab::Timer, Tab::Clock]
+    );
+}

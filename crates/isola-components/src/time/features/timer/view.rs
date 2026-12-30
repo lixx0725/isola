@@ -9,10 +9,10 @@ use gpui::{AnyElement, div, prelude::*, px, rgb};
 use isola_core::component::Refresh;
 use isola_ui::controls::Pill;
 use isola_ui::{
-    components::{Compact, Focus, Panel, Preview, RenderContext},
     controls,
     templates::{Header, PanelTemplate},
     theme::{TextStyleExt, Theme},
+    view::{Compact, Focus, Panel, Preview, RenderContext},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -98,6 +98,8 @@ impl TimerView {
         let state = self.state.get();
         match state {
             State::Running { .. } | State::Paused { .. } => Outline::Progress {
+                color: cx.theme.accent,
+                priority: isola_core::presentation::Priority::Deadline,
                 remaining: (state.remaining(cx.frame.business.elapsed).as_secs_f32()
                     / state.total().as_secs_f32())
                 .clamp(0., 1.),

@@ -107,6 +107,16 @@ pub fn detached(interacting: bool, notification: bool, preview: bool) -> Option<
     }
 }
 
+/// 同类优先保留当前来源，暂停的任务让位给运行任务。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// 持续播放。
+    Background,
+    /// 有终点的普通任务。
+    Task,
+    /// 时间敏感任务。
+    Deadline,
+}
 /// 外圈意图与聚焦资格相互独立。由主岛根据当前视觉归属绘制一次。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outline {
@@ -116,6 +126,10 @@ pub enum Outline {
     Suppress,
     /// 可见进度。刷新策略由绘制者结合暂停、冻结和减少动效设置决定。
     Progress {
+        /// 来源选择的主题颜色。
+        color: u32,
+        /// 任务类别。
+        priority: Priority,
         /// 剩余比例，绘制时限制在零到一。
         remaining: f32,
         /// 暂停用暗色；冻结模拟画面只停止推进，不改变业务色。

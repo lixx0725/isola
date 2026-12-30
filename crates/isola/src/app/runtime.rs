@@ -2,6 +2,7 @@
 //! 设计约定：UI 显隐不停止任务。读秒由视图采样，只将状态变化和一次性反馈投递给主线程。
 use crate::settings::Preferences;
 use crate::{app::action::Action, config, mock::session::Session};
+use isola_components::time::features::{alarm, stopwatch};
 use isola_core::services::AppServices;
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -14,6 +15,10 @@ use std::{
 
 /// 后台只发布已验证的快照，UI 不读取文件。
 pub(crate) enum Event {
+    /// 闹钟列表与一次性提醒强度。
+    Alarm(alarm::Snapshot, u8),
+    /// 秒表只在操作或禁用时发布。
+    Watch(stopwatch::Watch),
     /// 动作或到期改变了可见快照。
     Timer(super::countdown::Update),
     /// 设置事务成功或用户保存了有效文件。
@@ -23,6 +28,10 @@ pub(crate) enum Event {
 }
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
+    /// 用户编辑真实闹钟。
+    Alarm(alarm::Action),
+    /// 秒表使用真实单调时间。
+    Watch(stopwatch::Action, std::time::Instant),
     /// 第二项标记输入来自冻结时间线。
     Timer(isola_components::time::features::timer::Action, bool),
     /// 编辑器可能连续写入多次。
@@ -96,11 +105,64 @@ pub(crate) fn start(
                 tracing::warn!(target:"config","File watcher unavailable");
             }
             let mut dirty = Some(std::time::Instant::now());
+            let mut alarms =
+                super::alarms::Store::open(&path.with_file_name("alarms.sqlite3")).ok();
+            let mut publish = true;
+            let mut resuming = true;
+            let mut watch_state = stopwatch::Watch::default();
             let mut timer = super::countdown::Countdown::default();
             loop {
                 let now = std::time::Instant::now();
                 let real = sources.real.time();
                 let active = sources.current().time();
+                let enabled = last.time.enabled && last.time.alarm.enabled;
+                let mut wait_alarm = None;
+                let mut strength = 0;
+                if enabled && let Some(db) = alarms.as_mut() {
+                    let local = sources
+                        .real
+                        .clone()
+                        .with_zone(last.system.time.zone().ok().flatten())
+                        .time()
+                        .now;
+                    let result = if resuming { db.resume(&local) } else { Ok(()) };
+                    resuming = false;
+                    match result.and_then(|()| db.poll(&local)) {
+                        Ok(fired) => {
+                            publish |= fired;
+                            if fired
+                                && !active.frozen
+                                && last.notification.enabled
+                                && let isola_runtime::notice::Motion::Shake(n) = last
+                                    .notice_policy(isola_runtime::notice::Level::Important)
+                                    .motion(super::countdown::environment(&last))
+                            {
+                                strength = n;
+                            }
+                            wait_alarm = db.wait(local.timestamp().as_millisecond());
+                        }
+                        Err(_) => {
+                            alarms = None;
+                            publish = true;
+                        }
+                    }
+                }
+                if publish {
+                    let data = if !enabled {
+                        alarm::Snapshot::default()
+                    } else if let Some(db) = &alarms {
+                        db.snapshot(last.notification.enabled)
+                    } else {
+                        alarm::Snapshot {
+                            failed: true,
+                            ..Default::default()
+                        }
+                    };
+                    if out.send_blocking(Event::Alarm(data, strength)).is_err() {
+                        break;
+                    }
+                    publish = false;
+                }
                 let (update, wait) = timer.poll(&last, &real, &active, now);
                 if let Some(update) = update
                     && out.send_blocking(Event::Timer(update)).is_err()
@@ -112,6 +174,7 @@ pub(crate) fn start(
                     Signal::Reload
                 } else if let Some(timeout) = wait
                     .into_iter()
+                    .chain(wait_alarm)
                     .chain(dirty.map(|d| d.saturating_duration_since(now)))
                     .min()
                 {
@@ -126,6 +189,36 @@ pub(crate) fn start(
                     break;
                 };
                 let result = match signal {
+                    Signal::Watch(action, at) => {
+                        if last.time.enabled && last.time.stopwatch.enabled {
+                            watch_state.apply(action, at);
+                            if out
+                                .send_blocking(Event::Watch(watch_state.clone()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    Signal::Alarm(action) => {
+                        if enabled
+                            && !sources.current().time().frozen
+                            && let Some(db) = alarms.as_mut()
+                        {
+                            let local = sources
+                                .real
+                                .clone()
+                                .with_zone(last.system.time.zone().ok().flatten())
+                                .time()
+                                .now;
+                            if db.apply(action, &local).is_err() {
+                                alarms = None;
+                            }
+                            publish = true;
+                        }
+                        continue;
+                    }
                     Signal::Changed => {
                         dirty = Some(std::time::Instant::now() + Duration::from_millis(150));
                         continue;
@@ -172,6 +265,16 @@ pub(crate) fn start(
                         {
                             break;
                         }
+                        if watch_state.active
+                            && (!next.time.enabled || !next.time.stopwatch.enabled)
+                        {
+                            watch_state = Default::default();
+                            let _ = out.send_blocking(Event::Watch(watch_state.clone()));
+                        }
+                        if !next.time.enabled || !next.time.alarm.enabled {
+                            resuming = true;
+                        }
+                        publish = true;
                         last = next.clone();
                         if out
                             .send_blocking(Event::Preferences(Box::new(next)))

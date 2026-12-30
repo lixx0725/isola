@@ -5,9 +5,9 @@ use gpui::{AnyElement, div, prelude::*};
 use isola_core::component::Refresh;
 use isola_ui::{
     Tween,
-    components::{Compact, Panel, RenderContext},
     controls::tab_bar,
     templates::PanelTemplate,
+    view::{Compact, Panel, RenderContext},
 };
 
 impl TimeComponent {
@@ -25,6 +25,10 @@ impl Panel for TimeComponent {
     fn panel_refresh(&self, cx: &RenderContext<'_>) -> Refresh {
         if cx.animate && self.transition.borrow().sample(cx.frame.ui_now).1 {
             Refresh::Frame
+        } else if self.selected.get() == Tab::Stopwatch {
+            self.watch.detail_refresh(cx)
+        } else if self.selected.get() == Tab::Alarm {
+            Refresh::Idle
         } else if self.selected.get() == Tab::Timer {
             self.timer.refresh(cx)
         } else {
@@ -36,6 +40,8 @@ impl Panel for TimeComponent {
         let body = match page {
             Tab::Clock => clock::render(self.precision_at(cx).0, self.toggle.clone(), cx),
             Tab::Timer => self.timer.render_panel(cx),
+            Tab::Alarm => self.alarms.render_panel(cx),
+            Tab::Stopwatch => self.watch.render_panel(cx),
         };
 
         if self.pages.len() > 1
@@ -52,6 +58,8 @@ impl Panel for TimeComponent {
                     div()
                         .child(match tab {
                             Tab::Clock => "时钟",
+                            Tab::Alarm => "闹钟",
+                            Tab::Stopwatch => "秒表",
                             Tab::Timer => "倒计时",
                         })
                         .into_any_element()

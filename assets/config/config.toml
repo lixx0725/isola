@@ -4,9 +4,15 @@ enabled = true
 # 默认显示 HH:mm:ss。开启后以可见帧刷新三位毫秒。
 milliseconds = false
 # 只控制页签顺序和可见性，禁用功能请修改各自的 enabled。
-tabs = ["clock", "timer"]
+tabs = ["clock", "alarm", "timer", "stopwatch"]
 
 [time.clock]
+enabled = true
+
+[time.alarm]
+enabled = true
+
+[time.stopwatch]
 enabled = true
 
 [time.timer]
@@ -22,6 +28,9 @@ shake = { on = 2 }
 
 [focus]
 enabled = true
+
+[appearance]
+progress = true
 
 [appearance.font]
 # 本地字体，不随程序分发。

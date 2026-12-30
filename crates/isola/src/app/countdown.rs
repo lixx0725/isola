@@ -118,7 +118,7 @@ impl Lane {
 }
 /// 只在真实到期边沿查询 Windows，不在渲染路径查询。
 #[cfg(all(windows, not(test)))]
-fn environment(p: &Preferences) -> Environment {
+pub(super) fn environment(p: &Preferences) -> Environment {
     Environment {
         quiet: isola_platform::quiet_mode(),
         reduced: p.motion.mode == isola_ui::config::MotionMode::System
@@ -128,7 +128,7 @@ fn environment(p: &Preferences) -> Environment {
 }
 /// 单元测试不依赖运行机器的演示状态。
 #[cfg(test)]
-fn environment(_: &Preferences) -> Environment {
+pub(super) fn environment(_: &Preferences) -> Environment {
     Environment::default()
 }
 impl Countdown {

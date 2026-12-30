@@ -8,6 +8,8 @@ pub trait Appearance: PartialEq + 'static {
     fn preview_options(&self) -> &crate::config::Preview;
     /// 用户是否允许双击聚焦。
     fn focus_enabled(&self) -> bool;
+    /// 允许展示任务外圈。
+    fn progress_enabled(&self) -> bool;
     /// 已合并平台偏好的动效开关。
     fn animations(&self) -> bool;
 }
@@ -55,6 +57,10 @@ pub trait View<P>: Component<P> {
     fn accessory(&self, _index: usize) -> Option<(&'static str, &dyn Compact)> {
         None
     }
+    /// 强提醒只接管主体，必须提供仍可枚举的附属项。消息和局部反馈不使用此入口。
+    fn takeover(&self, _source: Option<&str>) -> bool {
+        false
+    }
     /// 设计约定：按来源单独查询聚焦资格。无视图时拒绝进入，不回退到常驻视图。
     fn focus(&self, _source: Option<&str>) -> Option<&dyn Focus> {
         None
@@ -63,7 +69,7 @@ pub trait View<P>: Component<P> {
     fn keep_panel(&self) -> bool {
         self.panel().is_some()
     }
-    /// 预留设计：第二批由外壳选择唯一进度来源，颜色跟随主题。
+    /// 每个展示项独立申请，不可见项不参与仲裁。
     fn outline(
         &self,
         _source: Option<&str>,

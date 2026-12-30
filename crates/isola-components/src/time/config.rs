@@ -24,6 +24,14 @@ pub struct Time {
     #[setting(group)]
     #[garde(skip)]
     pub clock: Clock,
+    /// 秒表开关。
+    #[setting(group)]
+    #[garde(skip)]
+    pub stopwatch: Stopwatch,
+    /// 闹钟开关。
+    #[setting(group)]
+    #[garde(skip)]
+    pub alarm: Alarm,
     /// 内存倒计时。
     #[setting(group)]
     #[garde(skip)]
@@ -34,8 +42,10 @@ impl Default for Time {
         Self {
             enabled: true,
             milliseconds: false,
-            tabs: vec![Tab::Clock, Tab::Timer],
+            tabs: vec![Tab::Clock, Tab::Alarm, Tab::Timer, Tab::Stopwatch],
             clock: Clock::default(),
+            stopwatch: Default::default(),
+            alarm: Default::default(),
             timer: Timer::default(),
         }
     }
@@ -51,6 +61,10 @@ use std::time::Duration;
 pub enum Tab {
     /// 时钟详情。
     Clock,
+    /// 秒表。
+    Stopwatch,
+    /// 闹钟。
+    Alarm,
     /// 倒计时操作。
     Timer,
 }
@@ -141,6 +155,8 @@ impl Time {
     pub fn pages(&self) -> impl Iterator<Item = Tab> + '_ {
         self.tabs.iter().copied().filter(|t| match t {
             Tab::Clock => self.clock.enabled,
+            Tab::Stopwatch => self.stopwatch.enabled,
+            Tab::Alarm => self.alarm.enabled,
             Tab::Timer => self.timer.enabled,
         })
     }
@@ -187,5 +203,35 @@ impl Time {
             reject(Completion::SHAKE);
         }
         errors
+    }
+}
+
+/// 闹钟的启停独立于页签排序。
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, isola_macros::Settings)]
+#[settings(path = "time.alarm")]
+#[serde(default, deny_unknown_fields)]
+pub struct Alarm {
+    /// 启用闹钟。
+    #[setting(cli,title="启用闹钟",editor=Editor::Toggle)]
+    pub enabled: bool,
+}
+impl Default for Alarm {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// 秒表的启停独立于页签排序。
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, isola_macros::Settings)]
+#[settings(path = "time.stopwatch")]
+#[serde(default, deny_unknown_fields)]
+pub struct Stopwatch {
+    /// 启用秒表。
+    #[setting(cli,title="启用秒表",editor=Editor::Toggle)]
+    pub enabled: bool,
+}
+impl Default for Stopwatch {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }

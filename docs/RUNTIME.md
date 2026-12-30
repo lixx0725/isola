@@ -41,3 +41,7 @@ cargo test --locked -p isola-macros
 ```
 
 重点检查 coalesce_replace_cancel、skipped_alarm_never_replays、update_is_quiet_and_expiry_is_independent、isolation、freeze_uses_configured_zone。新增业务必须补充真实输入与模拟输入共用的策略测试。
+
+## 第四批
+
+运行时共用一个等待点处理配置、倒计时和闹钟。秒表操作附带按下时刻，避免后台排队被计入暂停。SQLite 与 GPUI 不共享连接。闹钟只发快照和一次性动效强度，系统偏好约束抖动，关闭全局提醒时只在闹钟页待处理。暂未接入外部消息列表。恢复、时区与模拟约定见 TIME.md。

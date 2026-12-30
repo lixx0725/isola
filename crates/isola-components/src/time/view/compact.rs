@@ -3,8 +3,8 @@ use super::TimeComponent;
 use gpui::{AnyElement, Window, div, prelude::*, px, rgb};
 use isola_core::component::Refresh;
 use isola_ui::{
-    components::{Compact, Focus, RenderContext},
     theme::Theme,
+    view::{Compact, Focus, RenderContext},
 };
 impl TimeComponent {
     /// 主体读数保持字号，尾数单独裁剪和淡入，防止小时部分突然缩小。

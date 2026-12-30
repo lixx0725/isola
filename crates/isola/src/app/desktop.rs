@@ -58,6 +58,7 @@ pub fn run(
             })),
             titlebar: None,
             focus: false,
+            show: false,
             kind: WindowKind::PopUp,
             inactive_frame_interval: None,
             is_movable: false,
@@ -74,11 +75,25 @@ pub fn run(
         ));
         let state = timer.clone();
         let commands = controls.clone();
+        let alarms = Rc::new(std::cell::RefCell::new(Default::default()));
+        let watch = Rc::new(std::cell::RefCell::new(Default::default()));
+        let alarm_data = alarms.clone();
+        let watch_data = watch.clone();
+        let alarm_tx = controls.clone();
+        let watch_tx = controls.clone();
         let result = cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 Island::new(
                     prefs,
                     isola_components::register_components(
+                        alarm_data,
+                        move |a| {
+                            let _ = alarm_tx.send(Signal::Alarm(a));
+                        },
+                        watch_data,
+                        move |a| {
+                            let _ = watch_tx.send(Signal::Watch(a, std::time::Instant::now()));
+                        },
                         move || {
                             let _ = controls.send(Signal::Toggle);
                         },
@@ -104,6 +119,23 @@ pub fn run(
                 cx.update(|cx| cx.quit());
                 return;
             };
+            // 首次显示与托盘恢复都必须先裁剪，失败时不能暴露整块透明窗口。
+            if !matches!(
+                handle.update(cx, |view, w, cx| {
+                    if !view.prepare_show(w) {
+                        return false;
+                    }
+                    let shown = HasWindowHandle::window_handle(w)
+                        .is_ok_and(|h| isola_platform::show_window(h, true));
+                    cx.notify();
+                    shown
+                }),
+                Ok(true)
+            ) {
+                tracing::error!(target:"platform.window","Initial clipping or show failed");
+                cx.update(|cx| cx.quit());
+                return;
+            }
             // 设计约定：成功取得 GPUI 窗口后才发布就绪；不能把子进程创建成功当成可用。
             let _ready = isola_platform::mark_ready()
                 .map_err(|_| tracing::warn!(target:"app","Ready marker unavailable"));
@@ -120,6 +152,30 @@ pub fn run(
                 while let Ok(event) = updates.recv().await {
                     let p = match event {
                         Event::Preferences(p) => *p,
+                        Event::Alarm(data, strength) => {
+                            if handle
+                                .update(cx, |view, window, cx| {
+                                    alarms.replace(data);
+                                    view.content_changed(strength, window, cx)
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        Event::Watch(data) => {
+                            if handle
+                                .update(cx, |view, window, cx| {
+                                    watch.replace(data);
+                                    view.content_changed(0, window, cx)
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
                         Event::Timer(update) => {
                             if handle
                                 .update(cx, |view, window, cx| {
@@ -179,6 +235,9 @@ pub fn run(
                     DesktopAction::Toggle => !visible,
                 };
                 match handle.update(cx, |view, window, cx| {
+                    if next && !view.prepare_show(window) {
+                        return false;
+                    }
                     let ok = HasWindowHandle::window_handle(window)
                         .is_ok_and(|h| isola_platform::show_window(h, next));
                     if ok {

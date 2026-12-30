@@ -53,12 +53,15 @@ impl AsRef<Time> for Preferences {
     }
 }
 #[cfg(windows)]
-impl isola_ui::components::Appearance for Preferences {
+impl isola_ui::view::Appearance for Preferences {
     fn preview_options(&self) -> &Preview {
         &self.preview
     }
     fn focus_enabled(&self) -> bool {
         self.focus.enabled
+    }
+    fn progress_enabled(&self) -> bool {
+        self.appearance.progress
     }
     fn animations(&self) -> bool {
         match self.motion.mode {

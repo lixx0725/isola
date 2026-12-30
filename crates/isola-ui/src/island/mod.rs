@@ -1,13 +1,14 @@
 //! 岛只负责统一排版、外壳、裁剪和刷新，不读取特定组件的配置。
 mod input;
+mod outline;
 mod render;
 mod surface;
-use crate::{components::Compact, motion::Tween};
 use crate::{
-    components::{Appearance, View},
     layout::Row,
     theme::Theme,
+    view::{Appearance, View},
 };
+use crate::{motion::Tween, view::Compact};
 use gpui::{Task, Window, prelude::*};
 use isola_core::presentation::{FocusState, ItemId as Target, PanelSession};
 use isola_core::{
@@ -25,7 +26,7 @@ enum Popup {
 }
 
 /// 原生透明窗口宽度，包含阴影余量。
-pub const WIDTH: f32 = 364.;
+pub const WIDTH: f32 = 448.;
 /// 包含底部投影的原生窗口高度。
 pub const HEIGHT: f32 = 284.;
 /// 窗口原点与胶囊顶部之间的距离。
@@ -49,6 +50,8 @@ pub struct Island<P: Appearance> {
     theme: Theme,
     /// 托盘可见性。
     presented: bool,
+    /// 仅保存可见外圈的过渡状态。
+    ring: crate::arbitration::Ring,
     /// 取消旧任务后再调度新帧。
     wake: Option<(Instant, Task<()>)>,
     /// 已生效的裁剪键，含宽度、缩放、分离层类型和主体高度。
@@ -63,6 +66,8 @@ pub struct Island<P: Appearance> {
     height: f32,
     /// 双击后仅保留这一项。
     solo: FocusState,
+    /// 强提醒暂时覆盖主体，原聚焦意图仍由 FocusState 校验。
+    takeover: Option<Target>,
     /// 临时摘要。
     preview: Option<Target>,
     /// 取消时同时取消待执行的回调。
@@ -95,6 +100,13 @@ impl<P: Appearance> Island<P> {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = Theme::new(cx, prefs.family());
+        // 跨 DPI 后按真实字体与缩放重测，窗口变更不启动业务计时。
+        cx.observe_window_bounds(window, |view, w, cx| {
+            view.relayout(w);
+            view.clip_surface(w);
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.pending = None;
@@ -112,6 +124,7 @@ impl<P: Appearance> Island<P> {
             pending: None,
             height: BAR,
             solo: FocusState::default(),
+            takeover: None,
             preview: None,
             hover: None,
             popup: None,
@@ -127,11 +140,13 @@ impl<P: Appearance> Island<P> {
             components,
             row: Row::default(),
             presented: true,
+            ring: Default::default(),
             wake: None,
             region: None,
             clip,
         };
         island.rebuild(window);
+        island.clip_surface(window);
         island.extent = Tween::new(island.row.width);
         island
     }
@@ -146,12 +161,26 @@ impl<P: Appearance> Island<P> {
     /// 聚焦切换只改变空间分配，不触发组件配置更新。
     fn relayout(&mut self, window: &Window) {
         let mut solo = std::mem::take(&mut self.solo);
-        solo.validate(|id| {
+        let takeover = self
+            .items()
+            .find(|(id, v, _)| v.takeover(id.source))
+            .map(|(id, _, _)| id);
+        if takeover != self.takeover {
+            self.pending = None;
+            self.last_press = None;
+            self.preview = None;
+            self.hover = None;
+            self.takeover = takeover;
+        }
+        solo.resume(|id| {
             self.prefs.focus_enabled()
                 && self
                     .items()
                     .any(|(key, v, _)| key == id && v.focus(id.source).is_some())
         });
+        if takeover.is_some() {
+            solo.suspend();
+        }
         self.solo = solo;
         self.height = self
             .solo
@@ -244,7 +273,7 @@ impl<P: Appearance> Island<P> {
     }
     /// 聚焦仅筛选布局，不停用其他组件。
     fn in_row(&self, id: Target) -> bool {
-        self.solo.active().is_none_or(|s| s == id)
+        self.takeover.or(self.solo.active()).is_none_or(|s| s == id)
     }
     /// 只在业务快照变化时重建布局，面板与任务不随读秒重新注册。
     pub fn content_changed(&mut self, strength: u8, window: &Window, cx: &mut Context<Self>) {
@@ -281,6 +310,7 @@ impl<P: Appearance> Island<P> {
     pub fn set_presented(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.presented = shown;
         if !shown {
+            self.ring = Default::default();
             self.pending = None;
             self.last_press = None;
             self.hover = None;
@@ -311,7 +341,14 @@ impl<P: Appearance> Island<P> {
         self.clip_surface(window);
         cx.notify();
     }
-    /// Windows 区域只在几何信息改变时提交，禁用时使用空区域。
+    /// 首次显示和恢复前强制确认原生裁剪，普通渲染走缓存。
+    pub fn prepare_show(&mut self, window: &Window) -> bool {
+        self.region = None;
+        self.clip_width = self.row.width;
+        self.clip_surface(window);
+        self.region.is_some()
+    }
+    /// 区域缓存与真实窗口一致时才跳过系统调用。
     fn clip_surface(&mut self, window: &Window) {
         let width = if self.row.slots.is_empty() {
             0.

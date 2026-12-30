@@ -1,4 +1,4 @@
-# P1.2 工程导览
+# P1.4 工程导览
 
 时钟服务始终独立于时间组件。时钟与倒计时分工见 [TIME.md](TIME.md)。窗口按 View 按需借用 Compact、Focus、Panel 和 Preview，不知道读数如何构成。目录均相对 crates/。
 
@@ -13,8 +13,11 @@
 | isola-core/src/component/ | 身份、描述、生命周期、泛型注册表、刷新需求合并 |
 | isola-components/src/time/readout.rs | Readout 负责格式化和时间组件刷新策略，不属于持久设置 |
 | isola/src/settings/、isola-core/src/settings.rs、isola-macros/src/settings/ | 配置类型、入口权限、校验、派生注册表 |
-| isola-ui/src/components/ | View、Compact、Panel、Preview 与 RenderContext 展示契约 |
+| isola-ui/src/view.rs | View、Compact、Panel、Preview 与 RenderContext 展示契约 |
 | isola-ui/src/island/、layout.rs、theme.rs | 可见行、外壳、命中区、统一唤醒与字体解析 |
+| isola-ui/src/controls/、templates.rs | 通用控件、导航和插槽。功能专属样式在 isola-components |
+| isola-ui/src/arbitration.rs、island/outline.rs | 外圈唯一归属、过渡和路径 |
+| isola/src/app/alarms.rs | SQLite 连接、事务、计划恢复。规则与页面在 time/features/alarm |
 | isola-platform/src/ | 会话命名事件、控制台、托盘、Win32 区域与句柄 |
 | isola-components/src/lib.rs、time/ | 显式装配、时间配置、视图生命周期、紧凑内容和面板 |
 | isola-runtime/src/ | schedule、notice、message 与 Task 契约 |

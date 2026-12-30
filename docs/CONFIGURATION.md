@@ -1,13 +1,16 @@
 # 配置接口
 
-持久路径为 ~/.lixx/isola/config.toml。用 isola config-path 获取实际路径。模板见 [config.toml](../assets/config/config.toml)。只使用最新格式，不导入上个版本的子目录文件，根目录文件按当前格式校验。配置和未来 SQLite 都不做历史迁移。凭据仍归 Windows 管理，当前版本不读取天气凭据。
+持久路径为 ~/.lixx/isola/config.toml。用 isola config-path 获取实际路径。模板见 [config.toml](../assets/config/config.toml)。只使用最新格式，不导入上个版本的子目录文件，根目录文件按当前格式校验。配置和 SQLite 都不做历史迁移。凭据仍归 Windows 管理，当前版本不读取天气凭据。
 
 | 规范键 | 别名 | 默认值 | 权限及校验 |
 |---|---|---|---|
 | time.enabled | 无 | true | 布尔值，CLI、未来设置页。false 释放时间刷新，托盘保留 |
 | time.milliseconds | time.ms | false | 布尔值，CLI、托盘、未来设置页。秒始终显示 |
-| time.tabs | 无 | ["clock","timer"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
+| time.tabs | 无 | ["clock","alarm","timer","stopwatch"] | 可见页签顺序，可为空，拒绝重复。禁用项自动跳过 |
 | time.clock.enabled | 无 | true | 独立开关，关闭后仍可切换毫秒 |
+| time.alarm.enabled | 无 | true | 关闭时保留计划，重新启用跳过已错过的发生 |
+| time.stopwatch.enabled | 无 | true | 禁用释放读数和计次 |
+| appearance.progress | 无 | true | 统一控制任务外圈，关闭不影响业务 |
 | time.timer.enabled | 无 | true | 关闭同时释放任务和临时读数 |
 | time.timer.default | 无 | 5m | 1 至 359999 整秒 |
 | time.timer.presets | 无 | 1m、5m、10m、25m | 最多六项，按秒去重 |

@@ -2,10 +2,10 @@
 use crate::time::Readout;
 use gpui::{AnyElement, Bounds, canvas, div, fill, point, prelude::*, px, rgb, size};
 use isola_ui::{
-    components::RenderContext,
     controls::Switch,
     templates::{Header, PanelTemplate},
     theme::TextStyleExt,
+    view::RenderContext,
 };
 
 /// 使用一张画布绘制六十格。每五秒加高，当前秒用浅橙色区分。
@@ -86,7 +86,7 @@ pub(crate) fn render(
     let body = isola_ui::templates::centered(digits)
         .flex_col()
         .gap(px(10.))
-        .child(ruler(now.second(), cx.theme.accent, cx.theme.current_tick));
+        .child(ruler(now.second(), cx.theme.accent, 0xffd28b));
     PanelTemplate::new(body)
         .header(header)
         .render()
