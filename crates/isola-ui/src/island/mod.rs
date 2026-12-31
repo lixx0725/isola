@@ -28,7 +28,7 @@ enum Popup {
 /// 原生透明窗口宽度，包含阴影余量。
 pub const WIDTH: f32 = 448.;
 /// 包含底部投影的原生窗口高度。
-pub const HEIGHT: f32 = 284.;
+pub const HEIGHT: f32 = 394.;
 /// 窗口原点与胶囊顶部之间的距离。
 pub const PAD: f32 = 14.;
 /// 与设计稿一致的逻辑高度。
@@ -287,7 +287,7 @@ impl<P: Appearance> Island<P> {
         if self.presented && self.animate && strength > 0 {
             // 设计约定：从首个真正绘制的帧开始计时，后台消息排队不能吞掉整段震动。
             self.shake = Some((None, strength, duration));
-            window.request_animation_frame();
+            // 设计约定：事件回调没有当前绘制实体，首帧由 notify 唤醒，后续帧只在 render 调度。
         }
         cx.notify();
     }
@@ -440,7 +440,17 @@ impl<P: Appearance> Island<P> {
                 let h = h.clamp(38., 96.);
                 (w.clamp(124., WIDTH - 32.), h, h.min(48.))
             }
-            Popup::Panel(_) => (320., 202., 50.),
+            Popup::Panel(session) => {
+                let (w, h) = self
+                    .owner(session.origin)
+                    .and_then(|v| v.panel())
+                    .map_or((320., 202.), |p| p.panel_size());
+                (
+                    w.clamp(180., WIDTH - 32.),
+                    h.clamp(100., HEIGHT - PAD - self.height - 18.),
+                    50.,
+                )
+            }
         };
         [
             (WIDTH - width) / 2.,

@@ -202,6 +202,19 @@ impl<P: Appearance> Render for Island<P> {
                         .opacity(alpha)
                         .child(content);
                     if summary && target.is_some() {
+                        if view.preview(id.source).is_some_and(|p| p.opens_panel()) {
+                            layer = layer.cursor_pointer().on_click(cx.listener(
+                                move |s, _, window, cx| {
+                                    if s.preview != Some(id) {
+                                        return;
+                                    }
+                                    s.hover = None;
+                                    s.preview = None;
+                                    s.open_panel(id, window, cx);
+                                    cx.notify();
+                                },
+                            ));
+                        }
                         layer = layer
                             .on_hover(cx.listener(move |s, v: &bool, _, cx| s.hover(id, *v, cx)));
                     }

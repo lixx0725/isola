@@ -1,4 +1,5 @@
 //! 根配置与字段访问器的唯一装配点。
+pub mod diagnostics;
 mod preferences;
 use garde::Validate;
 use isola_core::settings::Code;
@@ -36,6 +37,23 @@ pub fn resolve(key: &str) -> Option<&'static Setting> {
 /// TOML 和交互式编辑共用业务校验。
 pub fn check(p: &Preferences) -> Result<(), Vec<Issue>> {
     let mut errors = p.time.issues();
+    let q = &p.weather.location;
+    if q.trim() != q
+        || q.chars().count() > 64
+        || q.chars().any(char::is_control)
+        || (!q.is_empty() && q.split('/').any(|s| s.trim().is_empty()))
+    {
+        errors.push(Issue {
+            id: isola_components::weather::WeatherSettings::LOCATION,
+            code: Code::InvalidValue,
+        });
+    }
+    if !matches!(p.log.retention.parse::<u8>(), Ok(1..=90)) {
+        errors.push(Issue {
+            id: diagnostics::Log::RETENTION,
+            code: Code::Range,
+        });
+    }
     if p.system.time.zone().is_err() {
         errors.push(Issue {
             id: isola_core::services::config::ClockConfig::TIMEZONE,

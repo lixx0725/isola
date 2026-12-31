@@ -131,7 +131,7 @@ pub fn pill(
 
 /// 透明图标按钮。图标可以是文字、矢量或自定义组合。
 pub fn icon_button(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     icon: impl IntoElement,
     click: impl Fn() + 'static,
 ) -> gpui::Stateful<gpui::Div> {
@@ -151,4 +151,64 @@ pub fn icon_button(
             click();
             w.refresh()
         })
+}
+
+/// 局部剪贴板反馈。反馈绑定值与位置，切换日期后不会显示旧对勾。
+#[derive(Clone, Default)]
+pub struct Copyable(
+    /// 内容和反馈截止时间。
+    std::rc::Rc<std::cell::RefCell<Option<(String, std::time::Instant)>>>,
+);
+impl Copyable {
+    /// 等待对勾消失时才唤醒，不逐帧轮询。
+    pub fn refresh(&self, now: std::time::Instant) -> isola_core::component::Refresh {
+        self.0
+            .borrow()
+            .as_ref()
+            .and_then(|(_, end)| end.checked_duration_since(now))
+            .map_or(
+                isola_core::component::Refresh::Idle,
+                isola_core::component::Refresh::After,
+            )
+    }
+    /// 展示文本与实际复制值分离，原位切换不挤压相邻信息。
+    pub fn render(
+        &self,
+        id: &'static str,
+        label: String,
+        value: String,
+        width: f32,
+        theme: &crate::theme::Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        let copied = self
+            .0
+            .borrow()
+            .as_ref()
+            .is_some_and(|(v, end)| v == &value && *end > std::time::Instant::now());
+        let state = self.clone();
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(23.))
+            .w(px(width))
+            .flex_none()
+            .cursor_pointer()
+            .rounded(px(6.))
+            .hover(|v| v.bg(rgba(0xffffff0b)))
+            .when_else(
+                copied,
+                |v| v.text_color(rgb(theme.success)).child("✓"),
+                |v| v.child(label),
+            )
+            .on_click(move |_, w, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+                state.0.replace(Some((
+                    value.clone(),
+                    std::time::Instant::now() + std::time::Duration::from_millis(800),
+                )));
+                w.refresh()
+            })
+    }
 }

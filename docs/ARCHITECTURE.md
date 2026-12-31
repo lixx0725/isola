@@ -43,3 +43,7 @@ CLI resolve → Action::Apply → config::commit。托盘 Precision → Signal::
 ## 资源回收
 
 应用退出时 Monitor 发送 Stop 并回收后台线程。桌面单实例事件唤醒等待线程，托盘析构解除回调，操作系统释放会话文件锁。无后台秒轮询。业务时间使用 ZonedDateTime。跨区比较用 Timestamp，规则见 RUNTIME.md。
+
+## 日期与天气
+
+日历与天气独立注册，视图和局部状态归 isola-components，公共控件归 isola-ui。班休索引在 isola-core，宿主验证并热更新。天气的网络等待与时钟线程隔离。未来若有日历查询预报的真实需求，先区分只读查询、变更事件与用户动作，保持展示启用状态和数据可用性独立。当前没有组件间直接调用或新的跨组件 Trait。

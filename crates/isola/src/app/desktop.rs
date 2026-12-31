@@ -80,6 +80,9 @@ pub fn run(
         let commands = controls.clone();
         let alarms = Rc::new(std::cell::RefCell::new(Default::default()));
         let watch = Rc::new(std::cell::RefCell::new(Default::default()));
+        let weather = Rc::new(std::cell::RefCell::new(isola_components::weather::Snapshot::default()));
+        let weather_data = weather.clone();
+        let weather_tx = controls.clone();
         let alarm_data = alarms.clone();
         let watch_data = watch.clone();
         let alarm_tx = controls.clone();
@@ -89,6 +92,9 @@ pub fn run(
                 Island::new(
                     prefs,
                     isola_components::register_components(
+                        isola_components::weather::Weather::new(weather_data, move |cmd| {
+                            let _ = weather_tx.send(Signal::Weather(cmd));
+                        }),
                         alarm_data,
                         move |a| {
                             let _ = alarm_tx.send(Signal::Alarm(a));
@@ -222,6 +228,19 @@ pub fn run(
                                     view.content_changed(strength, 420, window, cx)
                                 })
                                 .is_err()
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                        Event::Weather(data) => {
+                            let prefs = latest.borrow();
+                            if prefs.weather.enabled && prefs.weather.demo == data.data.simulated
+                                && (prefs.weather.demo || prefs.weather.location == data.data.location)
+                                && handle.update(cx, |view, window, cx| {
+                                    weather.borrow_mut().receive(*data);
+                                    view.content_changed(0, 0, window, cx);
+                                }).is_err()
                             {
                                 break;
                             }

@@ -81,3 +81,11 @@ isola/src/settings/preferences.rs 是唯一根快照，isola/src/config/ 仅负�
 ## 托盘设置窗口
 
 右键托盘选择「设置…」。再次选择激活已有窗口。设置窗口只展示允许 UI 编辑且非敏感的字段。开关和选项直接提交，文本点击后编辑，回车或保存提交，Esc 丢弃草稿。列表使用逗号分隔，重置恢复单个字段默认值。更新使用已有设置注册表、候选校验、写锁和原子替换。文件写入失败时不发布新快照。托盘关闭主程序才会停止所有任务。
+
+## 日历、天气与诊断
+
+- calendar 支持 enabled、style、week_start、lunar、solar_terms、festivals、holidays、preview。style 可选 english、chinese、date、weekday、lunar。week_start 可选 monday、sunday。旧 sunday_first 不再接受，移除该字段并按需设置 week_start，不删除数据库。
+- weather 的 enabled 默认关闭，location 默认空。preview、alerts、rain、air 控制可选展示或数据源，demo 为离线演示。凭据与缓存边界见 [天气](WEATHER.md)。
+- log.enabled 控制普通日志，log.level 默认 info，接受 error、warn、info、debug、trace。log.retention 是 1 至 90 的十进制文本，默认 "7"，按日轮转的份数在重启后生效。log.crash 和 log.backtrace 独立控制崩溃摘要与调用栈。
+- `isola cfg log.level debug` 调整记录级别。用 `isola logs --level debug --follow` 跟踪，`isola logs --open` 打开目录。查看过滤不改变记录策略。普通日志读取最新文件末尾至多 100 行，另附最后一次 crash.log，请核对时间。
+- 后台 panic 同步写入时间、源文件名和行号，可选调用栈，不保存异常正文。系统强制结束、原生故障及磁盘不可写不保证有记录。

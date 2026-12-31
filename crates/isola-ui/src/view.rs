@@ -49,6 +49,10 @@ impl RenderContext<'_> {
 }
 /// 一个实例仅注册一次，借用能力本身就是可用性声明。
 pub trait View<P>: Component<P> {
+    /// 行内分段编辑可接管 Tab、步进及取消，普通文字仍交平台输入法。
+    fn editor_key(&self, _: isola_core::input::Edit) -> bool {
+        false
+    }
     /// 放弃独占展示不确认业务事件。
     fn release_takeover(&self) {}
     /// 没有常驻视图时不占据主岛宽度。
@@ -114,6 +118,10 @@ pub trait Compact {
 
 /// 详情面板复用同一帧与主题，外壳处理打开、失焦和关闭。
 pub trait Panel {
+    /// 理想逻辑尺寸，最终边界由岛裁剪。
+    fn panel_size(&self) -> (f32, f32) {
+        (320., 202.)
+    }
     /// 仅可见页面可以申请过渡帧。
     fn panel_refresh(&self, _: &RenderContext<'_>) -> Refresh {
         Refresh::Idle
@@ -123,6 +131,14 @@ pub trait Panel {
 }
 /// 只在组件主动提供预览时由宿主接入，时间不使用悬停摘要。
 pub trait Preview {
+    /// 由外壳统一完成焦点与面板切换，组件可在点击时预选子页面。
+    fn opens_panel(&self) -> bool {
+        false
+    }
+    /// 允许以全局等待为下限，避免浏览摘要抢在单击之前出现。
+    fn minimum_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     /// 可选理想尺寸。外壳负责裁剪、居中与安全限制。
     fn preferred_size(&self) -> (f32, f32) {
         (180., 44.)

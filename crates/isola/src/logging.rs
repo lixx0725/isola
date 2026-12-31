@@ -42,31 +42,87 @@ where
     }
 }
 
+use std::sync::atomic::{AtomicU8, Ordering};
+/// 零表示关闭普通事件。
+static LEVEL: AtomicU8 = AtomicU8::new(3);
+/// 低两位分别控制摘要和调用栈。
+#[cfg(windows)]
+static PANIC: AtomicU8 = AtomicU8::new(0);
+/// 避免在 panic 回调中获取配置锁。
+#[cfg(windows)]
+pub fn configure(log: &crate::settings::diagnostics::Log) {
+    LEVEL.store(
+        if log.enabled { log.level as u8 + 1 } else { 0 },
+        Ordering::Relaxed,
+    );
+    PANIC.store(
+        u8::from(log.crash) + 2 * u8::from(log.backtrace),
+        Ordering::Relaxed,
+    );
+}
 /// 日志目录不可写时退回标准错误。守卫必须存活至事件循环结束。
 #[cfg(windows)]
-pub fn init(dir: &Path) -> WorkerGuard {
-    let (subscriber, guard) = subscriber(dir);
+pub fn init(dir: &Path, log: &crate::settings::diagnostics::Log) -> WorkerGuard {
+    configure(log);
+    let (subscriber, guard) = subscriber(dir, log.retention.parse().unwrap_or(7));
+    let path = dir.join("crash.log");
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let flags = PANIC.load(Ordering::Relaxed);
+        // 后台无控制台。绕过异步队列，不收集 panic 正文和绝对路径。
+        if flags & 1 != 0
+            && let Ok(mut file) = std::fs::File::create(&path)
+        {
+            let _ = writeln!(file, "{} ERROR panic", jiff::Timestamp::now());
+            if let Some(loc) = info.location() {
+                let _ = writeln!(
+                    file,
+                    "{}:{}",
+                    loc.file().rsplit(['/', '\\']).next().unwrap_or("?"),
+                    loc.line()
+                );
+            }
+            if flags & 2 != 0 {
+                for line in std::backtrace::Backtrace::force_capture()
+                    .to_string()
+                    .lines()
+                    .filter(|s| !s.contains(['/', '\\']))
+                {
+                    let _ = writeln!(file, "{line}");
+                }
+            }
+            let _ = file.sync_data();
+        }
+        previous(info);
+    }));
     subscriber.init();
     guard
 }
 /// 独立构造订阅器，测试时限定在线程内，避免并行测试相互写入。
-fn subscriber(dir: &Path) -> (impl Subscriber + Send + Sync, WorkerGuard) {
+fn subscriber(dir: &Path, retention: usize) -> (impl Subscriber + Send + Sync, WorkerGuard) {
     let output: Box<dyn std::io::Write + Send> = match RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("isola")
         .filename_suffix("log")
-        .max_log_files(7)
+        .max_log_files(retention)
         .build(dir)
     {
         Ok(file) => Box::new(file),
         Err(_) => Box::new(std::io::stderr()),
     };
     let (writer, guard) = tracing_appender::non_blocking(output);
-    let filter = tracing_subscriber::filter::filter_fn(|m| {
+    let filter = tracing_subscriber::filter::dynamic_filter_fn(|m, _| {
         matches!(
             m.target(),
-            "app" | "config" | "platform.window" | "time.clock"
-        ) && *m.level() <= tracing::Level::INFO
+            "app" | "weather" | "calendar" | "alarm" | "config" | "platform.window" | "time.clock"
+        ) && match *m.level() {
+            tracing::Level::ERROR => 1,
+            tracing::Level::WARN => 2,
+            tracing::Level::INFO => 3,
+            tracing::Level::DEBUG => 4,
+            tracing::Level::TRACE => 5,
+        } <= LEVEL.load(Ordering::Relaxed)
     });
     let subscriber = tracing_subscriber::registry().with(
         tracing_subscriber::fmt::layer()
@@ -85,7 +141,7 @@ mod tests {
     #[test]
     fn writes_only_project_events_without_ansi() {
         let dir = tempfile::tempdir().unwrap();
-        let (sub, guard) = subscriber(dir.path());
+        let (sub, guard) = subscriber(dir.path(), 7);
         let scope = tracing::subscriber::set_default(sub);
         tracing::info!(target: "app", version = env!("CARGO_PKG_VERSION"), "Application started");
         tracing::info!(target: "external", "Filtered event");

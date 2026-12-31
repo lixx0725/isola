@@ -7,6 +7,8 @@ use std::{path::Path, time::Duration};
 
 /// 本进程独占写入逻辑。读盘失败保留文件，不清库。
 pub(super) struct Store {
+    /// 只读班休表，单次和稍后提醒独立于年度安排。
+    pub holidays: std::sync::Arc<isola_core::calendar::Holidays>,
     /// 一次撤销，超时或下一次写入即作废。
     pub undo: Option<(std::time::Instant, Alarm, &'static str)>,
     /// 从最新设置快照读取的延时。
@@ -62,6 +64,7 @@ impl Store {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
+            holidays: Default::default(),
             undo: None,
             snooze: 300,
             db,
@@ -94,6 +97,33 @@ impl Store {
         tx.commit()?;
         rows.sort_by_key(|r| (r.rule.minute, r.id));
         self.rows = rows;
+        Ok(())
+    }
+    /// 已到期记录交给 poll，避免热更新吞掉提醒或恢复跳过的计划。
+    pub fn calendar(
+        &mut self,
+        h: std::sync::Arc<isola_core::calendar::Holidays>,
+        now: &ZonedDateTime,
+    ) -> Result<()> {
+        if std::sync::Arc::ptr_eq(&h, &self.holidays) {
+            return Ok(());
+        }
+        let mut rows = self.rows.clone();
+        if *h != *self.holidays {
+            for r in &mut rows {
+                if matches!(r.rule.days, 31 | 96)
+                    && !r.snoozed
+                    && r.due.is_some_and(|d| d > now.timestamp().as_second())
+                    && r.rule.next_with(now, &self.holidays) == r.due
+                {
+                    r.due = r.rule.next_with(now, &h);
+                }
+            }
+            if rows != self.rows {
+                self.commit(rows)?;
+            }
+        }
+        self.holidays = h;
         Ok(())
     }
     /// 迟到的编辑不能复活已删除的记录。
@@ -136,12 +166,14 @@ impl Store {
                         let at = jiff::Timestamp::from_second(due)
                             .map_err(|_| rusqlite::Error::InvalidQuery)?
                             .to_zoned_datetime(now.time_zone().clone());
-                        r.rule.next(&at)
+                        r.rule.next_with(&at, &self.holidays)
                     };
                 }
             }
             Action::Save(id, rule, label) => {
-                let due = rule.next(now).ok_or(rusqlite::Error::InvalidQuery)?;
+                let due = rule
+                    .next_with(now, &self.holidays)
+                    .ok_or(rusqlite::Error::InvalidQuery)?;
                 let row = Alarm {
                     label: label.trim().to_owned(),
                     id: id.unwrap_or_default(),
@@ -162,7 +194,11 @@ impl Store {
             Action::Delete(id) => rows.retain(|r| r.id != id),
             Action::Enable(id, enable) => {
                 if let Some(r) = rows.iter_mut().find(|r| r.id == id) {
-                    r.due = if enable { r.rule.next(now) } else { None };
+                    r.due = if enable {
+                        r.rule.next_with(now, &self.holidays)
+                    } else {
+                        None
+                    };
                     r.ringing = false;
                     r.snoozed = false;
                 }
@@ -174,7 +210,7 @@ impl Store {
                     r.due = if r.snoozed {
                         Some(now.timestamp().as_second() + self.snooze)
                     } else if r.rule.days != 0 {
-                        r.rule.next(now)
+                        r.rule.next_with(now, &self.holidays)
                     } else {
                         None
                     };
@@ -197,7 +233,7 @@ impl Store {
             r.due = if r.rule.days == 0 {
                 None
             } else {
-                r.rule.next(now)
+                r.rule.next_with(now, &self.holidays)
             };
         }
         self.commit(rows)?;
@@ -213,7 +249,7 @@ impl Store {
                 r.due = if r.rule.days == 0 {
                     None
                 } else {
-                    r.rule.next(now)
+                    r.rule.next_with(now, &self.holidays)
                 };
             }
         }
@@ -243,7 +279,7 @@ impl Store {
                     row.snoozed = false;
                     fired = true;
                 } else if changed && !row.snoozed {
-                    row.due = row.rule.next(now);
+                    row.due = row.rule.next_with(now, &self.holidays);
                 }
             }
         }

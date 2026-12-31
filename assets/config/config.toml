@@ -65,3 +65,52 @@ dismiss_delay = "180ms"
 [system.time]
 # system 跟随系统，也可使用 Asia/Shanghai 等 IANA 时区名。
 timezone = "system"
+
+# 日历显示
+[calendar]
+# 日历，显示日期入口
+enabled = true
+# 日期格式，仅改变常驻读数
+style = "english"
+# 周首，仅改变日期排列
+week_start = "monday"
+# 农历，显示农历副标题
+lunar = true
+# 节气，显示交节日
+solar_terms = true
+# 节日，显示公历及传统节日
+festivals = true
+# 班休，显示年度班休标记
+holidays = true
+# 日期预览，悬停时显示单行摘要
+preview = true
+
+# 天气服务
+[weather]
+# 启用天气，绑定凭据并选择地点后开启
+enabled = false
+# 城市，支持省/市/区或城市名
+location = ""
+# 天气预览，显示天气或预警摘要
+preview = true
+# 气象预警，拉取本地官方预警
+alerts = true
+# 分钟降水，启用短时降水预报
+rain = true
+# 空气质量，显示空气质量
+air = true
+# 离线演示，只使用示例数据，不写入真实缓存
+demo = false
+
+# 运行诊断
+[log]
+# 普通日志，仅记录项目模块
+enabled = true
+# 最低级别，保存后立即切换
+level = "info"
+# 日志份数，每日轮转保留 1 至 90 份，重启生效
+retention = "7"
+# 崩溃记录，同步写入最近一次 panic 位置
+crash = true
+# 调用栈，崩溃记录附带函数名
+backtrace = true

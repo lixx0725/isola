@@ -15,6 +15,9 @@ use std::{
 
 /// 后台只发布已验证的快照，UI 不读取文件。
 pub(crate) enum Event {
+    /// 后台只发送完成的天气快照。
+    #[cfg(windows)]
+    Weather(Box<isola_components::weather::Snapshot>),
     /// 闹钟列表与一次性提醒强度。
     Alarm(alarm::Snapshot, u8),
     /// 秒表只在操作或禁用时发布。
@@ -28,6 +31,9 @@ pub(crate) enum Event {
 }
 /// 写入、重读和生命周期控制命令。
 pub(crate) enum Signal {
+    /// 天气命令交独立线程执行，不能阻塞到时处理。
+    #[cfg(windows)]
+    Weather(isola_components::weather::Action),
     /// 设置窗口复用配置事务。结果只返回发起者。
     #[cfg(windows)]
     Configure(crate::settings::Edit, async_channel::Sender<bool>),
@@ -66,10 +72,13 @@ impl Drop for Monitor {
 /// 监听目录以支持编辑器先写临时文件再替换的保存方式。
 fn watch(path: &Path, tx: mpsc::Sender<Signal>) -> Option<notify::RecommendedWatcher> {
     let target = path.to_owned();
+    let folder = path.with_file_name("holidays");
+    let holidays = folder.clone();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         if let Ok(event) = result
             && !event.kind.is_access()
-            && event.paths.contains(&target)
+            && (event.paths.contains(&target)
+                || event.paths.iter().any(|p| p.starts_with(&holidays)))
         {
             let _ = tx.send(Signal::Changed);
         }
@@ -78,6 +87,9 @@ fn watch(path: &Path, tx: mpsc::Sender<Signal>) -> Option<notify::RecommendedWat
     watcher
         .watch(path.parent()?, RecursiveMode::NonRecursive)
         .ok()?;
+    if folder.is_dir() {
+        let _ = watcher.watch(&folder, RecursiveMode::NonRecursive);
+    }
     Some(watcher)
 }
 /// 监听就绪后主动补读，覆盖初始读取与注册监听之间的修改。
@@ -103,13 +115,23 @@ pub(crate) fn start(
         .spawn(move || {
             let active_session = owner;
 
+            let directory = path.with_file_name("holidays");
+            let _ = std::fs::create_dir_all(&directory);
+            let mut files = super::holidays::AnnualFiles::default();
             let watcher = watch(&path, tx);
+            let mut holidays = std::sync::Arc::new(isola_core::calendar::Holidays::default());
+            if let Some(h) = files.refresh(&directory) {
+                holidays = std::sync::Arc::new(h);
+                let _ = out.send_blocking(Event::Services(sources.current().with_holidays(holidays.clone()).with_zone(last.system.time.zone().ok().flatten())));
+            }
             if watcher.is_none() {
                 tracing::warn!(target:"config","File watcher unavailable");
             }
             let mut dirty = Some(std::time::Instant::now());
             let file = path.with_file_name("isola.db");
             let mut alarms = super::alarms::Store::open(&file).ok();
+            #[cfg(windows)]
+            let weather = crate::weather::start(path.clone(), out.clone(), last.weather.clone());
             let mut saved = false;
             let mut upcoming = None;
             let mut reminder = super::reminder::Reminder::default();
@@ -138,7 +160,7 @@ pub(crate) fn start(
                         db.undo = None;
                         publish = true;
                     }
-                    let result = if resuming { db.resume(&local) } else { Ok(()) };
+                    let result = db.calendar(holidays.clone(), &local).and_then(|()| if resuming { db.resume(&local) } else { Ok(()) });
                     resuming = false;
                     let was = reminder.exclusive();
                     let (repeat, expired) = reminder.tick(now);
@@ -307,18 +329,29 @@ pub(crate) fn start(
                         continue;
                     }
                     Signal::Stop => break,
+                    #[cfg(windows)]
+                    Signal::Weather(action) => {
+                        let _ = weather.send(crate::weather::Command::Action(action));
+                        continue;
+                    }
                     Signal::Timer(action, frozen) => {
                         let t = sources.current().time();
                         timer.apply(action, frozen, &t, &last);
                         continue;
                     }
                     Signal::Reload => {
+                        if let Some(h) = files.refresh(&directory) {
+                            holidays = std::sync::Arc::new(h);
+                            publish = true;
+                            let services = sources.current().with_holidays(holidays.clone()).with_zone(last.system.time.zone().ok().flatten());
+                            if out.send_blocking(Event::Services(services)).is_err() { break; }
+                        }
                         if active_session.is_some() {
                             match sources.reload(&session) {
                                 Ok(Some(services)) => {
                                     if out
                                         .send_blocking(Event::Services(
-                                            services
+                                            services.with_holidays(holidays.clone())
                                                 .with_zone(last.system.time.zone().ok().flatten()),
                                         ))
                                         .is_err()
@@ -344,11 +377,15 @@ pub(crate) fn start(
                 dirty = None;
                 match result {
                     Ok(next) if next != last => {
+                        #[cfg(windows)]
+                        crate::logging::configure(&next.log);
+                        #[cfg(windows)]
+                        let weather_changed = last.weather != next.weather;
                         if next.system != last.system
                             && out
                                 .send_blocking(Event::Services(
                                     sources
-                                        .current()
+                                        .current().with_holidays(holidays.clone())
                                         .with_zone(next.system.time.zone().ok().flatten()),
                                 ))
                                 .is_err()
@@ -373,6 +410,9 @@ pub(crate) fn start(
                         {
                             break;
                         }
+                        // 先让桌面切换数据源，再发布命中缓存的首份天气，避免首帧被旧配置过滤。
+                        #[cfg(windows)]
+                        if weather_changed { let _ = weather.send(crate::weather::Command::Configure(last.weather.clone())); }
                         tracing::info!(target:"config","Preferences updated");
                     }
                     Ok(_) => {}

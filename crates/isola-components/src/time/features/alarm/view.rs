@@ -347,11 +347,8 @@ impl Compact for Alarms {
         if self.first().is_some() {
             return Refresh::Idle;
         }
-        if let Some(due) = self.upcoming().and_then(|r| r.due) {
+        if self.upcoming().and_then(|r| r.due).is_some() {
             let now = cx.now().timestamp();
-            if cx.animate && (1..=10).contains(&(due - now.as_second())) {
-                return Refresh::Frame;
-            }
             return Refresh::After(std::time::Duration::from_millis(
                 1000 - now.as_millisecond().rem_euclid(1000) as u64,
             ));
@@ -369,15 +366,9 @@ impl Compact for Alarms {
         } else {
             cx.theme.accent
         };
-        let angle = if cx.animate && (1..=10).contains(&left) {
-            let p = cx.now().timestamp().as_millisecond().rem_euclid(1000) as f32 / 1000.;
-            (p * std::f32::consts::TAU * 3.).sin() * 0.25 * (1. - p)
-        } else {
-            0.
-        };
         let count = self.data.borrow().rows.iter().filter(|r| r.ringing).count();
         controls::compact_pair(
-            controls::bell(color, size, angle),
+            controls::bell(color, size, 0.),
             controls::readout(r.rule.label(), size),
         )
         .text_color(rgb(color))

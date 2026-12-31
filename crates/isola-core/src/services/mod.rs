@@ -6,6 +6,8 @@ use time::{Clock, FrameSnapshot, SystemClock};
 /// 由宿主装配，派生共享句柄时不复制时钟状态。
 #[derive(Clone)]
 pub struct AppServices {
+    /// 共享年度快照，日历隐藏后仍服务于工作日闹钟。
+    pub holidays: Arc<crate::calendar::Holidays>,
     /// 真实与可控时钟通过同一契约采样。
     clock: Arc<dyn Clock>,
     /// None 表示保留时间源时区。
@@ -17,11 +19,17 @@ impl Default for AppServices {
     }
 }
 impl AppServices {
+    /// 只替换已验证的班休表。
+    pub fn with_holidays(mut self, h: Arc<crate::calendar::Holidays>) -> Self {
+        self.holidays = h;
+        self
+    }
     /// 注入业务时钟，无需创建轮询线程。
     pub fn new(clock: impl Clock + 'static) -> Self {
         Self {
             clock: Arc::new(clock),
             zone: None,
+            holidays: Default::default(),
         }
     }
     /// 保持绝对时刻和单调基准，仅改变业务时区。

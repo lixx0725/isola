@@ -50,7 +50,7 @@ impl<P: Appearance> Island<P> {
         cx.notify();
     }
     /// 首击确认时重新检查来源，避免误开已被收纳或停用的页面。
-    fn open_panel(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_panel(&mut self, id: Target, window: &mut Window, cx: &mut Context<Self>) {
         if !self.visible(id) {
             return;
         }
@@ -93,7 +93,10 @@ impl<P: Appearance> Island<P> {
         let Some(preview) = self.owner(id).and_then(|v| v.preview(id.source)) else {
             return;
         };
-        let delay = preview.timing().delay(inside, options);
+        let mut delay = preview.timing().delay(inside, options);
+        if inside {
+            delay = delay.max(preview.minimum_delay());
+        }
         let timer = cx.background_executor().timer(delay);
         self.hover = Some((
             id,
@@ -111,6 +114,15 @@ impl<P: Appearance> Island<P> {
     }
     /// 退出编辑、关闭弹出层、解除聚焦按顺序处理。
     pub(super) fn key(&mut self, e: &gpui::KeyDownEvent, w: &Window, cx: &mut Context<Self>) {
+        if let Some(v) = self.opened.and_then(|s| self.owner(s.origin))
+            && v.text_field().is_some_and(|f| !f.composing())
+            && let Some(action) = crate::input::edit(&e.keystroke.key, e.keystroke.modifiers.shift)
+            && v.editor_key(action)
+        {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if let Some(field) = self
             .opened
             .and_then(|s| self.owner(s.origin))

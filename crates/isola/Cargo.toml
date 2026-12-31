@@ -36,6 +36,10 @@ tracing-appender.workspace = true
 notify = "9"
 async-channel.workspace = true
 isola-platform.workspace = true
+ureq = { version = "3.6", default-features=false, features=["native-tls","gzip"] }
+rpassword = "7"
+ed25519-dalek = {version="2",features=["pem"]}
+base64 = "0.22"
 gpui.workspace = true
 gpui_platform.workspace = true
 raw-window-handle.workspace = true

@@ -9,6 +9,8 @@ mod files;
 mod logging;
 mod mock;
 mod settings;
+#[cfg(any(windows, test))]
+mod weather;
 
 use std::process::ExitCode;
 
@@ -41,7 +43,10 @@ fn main() -> ExitCode {
         } else {
             isola_platform::console_interrupts()
         };
-        let _guard = logging::init(&root.join("logs"));
+        let _guard = logging::init(
+            &root.join("logs"),
+            &config::load(&path).unwrap_or_default().log,
+        );
         match app::desktop::run(path, interrupts) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {

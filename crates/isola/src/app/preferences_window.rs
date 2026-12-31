@@ -8,9 +8,13 @@ use isola_ui::{controls::TextField, theme::Theme};
 use serde_json::Value;
 use std::sync::mpsc::Sender;
 /// 导航与业务键分离。隐藏字段不会生成控件。
-const GROUPS: [&str; 5] = ["通用", "外观", "动效", "提醒", "时间"];
+const GROUPS: [&str; 8] = [
+    "通用", "外观", "动效", "提醒", "时间", "日历", "天气", "诊断",
+];
 /// 同一时间只允许一个文本草稿接收输入。
 pub(super) struct SettingsWindow {
+    /// 与岛内列表共用隐式滚动条。
+    scroll: isola_ui::controls::RowScroll,
     /// 后台已确认的值。
     pub prefs: Preferences,
     /// 逻辑分组。
@@ -28,7 +32,13 @@ pub(super) struct SettingsWindow {
 }
 /// 只按规范键分组，不另建设置定义。
 fn group(key: &str) -> usize {
-    if key.starts_with("appearance.") {
+    if key.starts_with("calendar.") {
+        5
+    } else if key.starts_with("weather.") {
+        6
+    } else if key.starts_with("log.") {
+        7
+    } else if key.starts_with("appearance.") {
         1
     } else if key.starts_with("motion.") {
         2
@@ -88,6 +98,7 @@ impl SettingsWindow {
             focus,
             theme,
             tab: 0,
+            scroll: Default::default(),
             status: "更改自动保存",
             draft: None,
         }
@@ -295,7 +306,7 @@ impl SettingsWindow {
     }
 }
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut nav = div()
             .w(px(135.))
             .flex_none()
@@ -319,23 +330,45 @@ impl Render for SettingsWindow {
                     .child(*title)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.tab = i;
+                        v.scroll.reset();
                         v.draft = None;
                         v.status = "更改自动保存";
                         cx.notify()
                     })),
             );
         }
-        let mut list = div()
-            .id(("fields", self.tab))
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .pr(px(8.));
+        let mut list = div().w_full().pr(px(8.));
         for f in settings::registry()
             .iter()
             .filter(|f| f.ui && !f.sensitive && group(f.key) == self.tab)
         {
             list = list.child(self.row(f, cx));
+        }
+        if self.tab == 7 {
+            list = list.child(
+                isola_ui::controls::button("open-logs", || {
+                    if let Some(home) = std::env::home_dir() {
+                        let _ = crate::cli::logs::open(&home.join(".lixx/isola/logs"));
+                    }
+                })
+                .p(px(14.))
+                .child("打开日志目录"),
+            );
+        }
+        let now = std::time::Instant::now();
+        let height = (f32::from(window.viewport_size().height) - 95.).max(120.);
+        let list = self.scroll.content("fields", height, now, list);
+        match self.scroll.refresh(now) {
+            isola_core::component::Refresh::Frame => window.request_animation_frame(),
+            isola_core::component::Refresh::After(delay) => {
+                let timer = cx.background_executor().timer(delay);
+                cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            _ => {}
         }
         div()
             .size_full()

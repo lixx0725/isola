@@ -1,7 +1,9 @@
 //! 内置组件与配置组合入口。纯业务可在非 Windows 平台独立测试。
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod time;
+pub mod weather;
 
 #[cfg(windows)]
 use isola_core::component::ComponentRegistry;
@@ -9,7 +11,14 @@ use isola_core::component::ComponentRegistry;
 use isola_ui::view::View;
 #[cfg(windows)]
 /// 静态注册，重复身份属于开发阶段错误。
-pub fn register_components<P: AsRef<time::Time> + 'static>(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "组合根显式绑定已有任务和天气通道，避免各页访问宿主"
+)]
+pub fn register_components<
+    P: AsRef<time::Time> + AsRef<calendar::CalendarConfig> + AsRef<weather::WeatherSettings> + 'static,
+>(
+    weather: weather::Weather,
     alarms: std::rc::Rc<std::cell::RefCell<time::features::alarm::Snapshot>>,
     alarm_send: impl Fn(time::features::alarm::Action) + 'static,
     watch: std::rc::Rc<std::cell::RefCell<time::features::stopwatch::Watch>>,
@@ -19,6 +28,9 @@ pub fn register_components<P: AsRef<time::Time> + 'static>(
     send: impl Fn(time::features::timer::Action, bool) + 'static,
 ) -> ComponentRegistry<P, dyn View<P>> {
     let mut registry: ComponentRegistry<P, dyn View<P>> = ComponentRegistry::default();
+    registry
+        .register(Box::new(weather))
+        .expect("unique weather");
     registry
         .register(Box::new(time::view::TimeComponent::new(
             time::features::alarm::view::Alarms::new(alarms, alarm_send),
@@ -35,5 +47,8 @@ pub fn register_components<P: AsRef<time::Time> + 'static>(
             send,
         )))
         .expect("unique time component");
+    registry
+        .register(Box::new(calendar::view::Calendar::default()))
+        .expect("unique calendar");
     registry
 }

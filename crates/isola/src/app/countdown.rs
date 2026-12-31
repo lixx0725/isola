@@ -100,7 +100,7 @@ impl Lane {
                 content: (),
             };
             motion = self.center.post(notice, policy, environment(p), now);
-            tracing::info!(target:"app","Countdown finished");
+            tracing::info!(target:"app",?motion,"Countdown finished");
         }
         if matches!(self.state, State::Completed(_)) {
             if visible

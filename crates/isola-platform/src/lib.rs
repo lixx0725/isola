@@ -14,3 +14,6 @@ pub use desktop::{
 };
 #[cfg(windows)]
 pub use windows::{animations_enabled, clip_window, quiet_mode};
+
+#[cfg(windows)]
+pub mod vault;

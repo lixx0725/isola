@@ -22,6 +22,16 @@ pub struct Theme {
     pub surface: u32,
 }
 impl Theme {
+    /// 级别只影响小图标，标题和正文始终遵循统一文字层次。
+    pub fn severity(&self, level: u8) -> u32 {
+        match level {
+            1 => 0x80aede,
+            2 => 0xe5c36b,
+            3 => 0xeda16b,
+            4.. => 0xef8585,
+            _ => self.secondary,
+        }
+    }
     /// 按本地可用字体构造主题。
     pub fn new(cx: &App, requested: &str) -> Self {
         Self {

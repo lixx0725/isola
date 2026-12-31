@@ -94,6 +94,16 @@ impl TextField {
         }
         out
     }
+    /// 日期等分段字段共用平台输入与粘贴。选择范围按 UTF-16 单位表示。
+    pub fn select_range(&self, start: usize, end: usize) {
+        let mut b = self.0.borrow_mut();
+        b.active = true;
+        b.range = b.clamp(start)..b.clamp(end);
+    }
+    /// 外部可在失焦后清除草稿。
+    pub fn active(&self) -> bool {
+        self.0.borrow().active
+    }
     /// 读取已确认内容。
     pub fn value(&self) -> String {
         self.0.borrow().text.clone()

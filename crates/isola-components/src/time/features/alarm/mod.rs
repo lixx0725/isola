@@ -13,12 +13,29 @@ pub struct Rule {
 impl Rule {
     /// 返回严格晚于当前时刻的首次触发。夏令时跳跃遵循 Jiff 的兼容解释。
     pub fn next(self, now: &ZonedDateTime) -> Option<i64> {
+        self.next_with(now, &Default::default())
+    }
+    /// 星期掩码 31 和 96 表示班休预设，未知年份按星期回退。
+    pub fn next_with(self, now: &ZonedDateTime, h: &isola_core::calendar::Holidays) -> Option<i64> {
+        use isola_core::calendar::DayKind;
         if self.minute >= 1440 || self.days > 127 {
             return None;
         }
         let mut date = now.date();
-        for _ in 0..8 {
-            if self.days == 0 || self.days & (1 << date.weekday().to_monday_zero_offset()) != 0 {
+        for _ in 0..370 {
+            let matches = match self.days {
+                31 | 96 => {
+                    let work = match h.kind(date) {
+                        DayKind::Work | DayKind::Makeup => true,
+                        DayKind::Rest { .. } | DayKind::Weekend => false,
+                        DayKind::Unknown => date.weekday().to_monday_zero_offset() < 5,
+                    };
+                    work == (self.days == 31)
+                }
+                0 => true,
+                mask => mask & (1 << date.weekday().to_monday_zero_offset()) != 0,
+            };
+            if matches {
                 let ts = date
                     .at((self.minute / 60) as i8, (self.minute % 60) as i8, 0, 0)
                     .to_zoned_datetime(now.time_zone().clone())
@@ -135,5 +152,32 @@ fn dst_day_is_not_a_fixed_duration() {
         .unwrap()
             - now.timestamp().as_second(),
         23 * 3600
+    );
+}
+#[test]
+fn workdays_follow_exceptions_and_custom_weekdays_remain_literal() {
+    let mut h = isola_core::calendar::Holidays::default();
+    h.install(2030,r#"{"schema_version":1,"year":2030,"revision":1,"source":{"title":"例","document":"例","published_at":"2029-11-10"},"holidays":[{"id":"test","name":"测试","start":"2030-01-01","end":"2030-01-02","workdays":["2030-01-05"]}]}"#).unwrap();
+    let at = |s: &str| {
+        format!("{s}T07:30:00[Asia/Shanghai]")
+            .parse::<ZonedDateTime>()
+            .unwrap()
+    };
+    let next = |d: &str, days| Rule { minute: 450, days }.next_with(&at(d), &h).unwrap();
+    assert_eq!(
+        next("2029-12-31", 31),
+        at("2030-01-03").timestamp().as_second()
+    );
+    assert_eq!(
+        next("2030-01-04", 31),
+        at("2030-01-05").timestamp().as_second()
+    );
+    assert_eq!(
+        next("2030-01-04", 96),
+        at("2030-01-06").timestamp().as_second()
+    );
+    assert_eq!(
+        next("2029-12-31", 2),
+        at("2030-01-01").timestamp().as_second()
     );
 }

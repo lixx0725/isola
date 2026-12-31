@@ -6,6 +6,8 @@ mod alarms;
 mod countdown;
 #[cfg(windows)]
 pub(crate) mod desktop;
+#[cfg(any(windows, test))]
+mod holidays;
 #[cfg(windows)]
 mod preferences_window;
 #[cfg(any(windows, test))]

@@ -92,3 +92,29 @@ fn reminder_settings_round_trip_and_reject_invalid_values() {
         assert_eq!(load(&path).unwrap(), Preferences::default());
     }
 }
+
+#[test]
+fn calendar_weather_and_diagnostics_roundtrip() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.toml");
+    initialize(&path).unwrap();
+    for (key, good, bad) in [
+        ("calendar.week_start", "sunday", "friday"),
+        ("weather.location", "陕西/西安", "陕西//西安"),
+        ("log.level", "debug", "silent"),
+        ("log.retention", "15", "0"),
+    ] {
+        let field = settings::resolve(key).unwrap();
+        let save = |value: &str| {
+            commit(&path, Source::Settings, |_| {
+                vec![Edit {
+                    id: field.id,
+                    value: Some(value.into()),
+                }]
+            })
+        };
+        save(good).unwrap();
+        assert!(save(bad).is_err());
+        assert_eq!(field.value(&load(&path).unwrap()), good);
+    }
+}

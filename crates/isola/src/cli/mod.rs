@@ -1,5 +1,6 @@
 //! 只处理命令格式与输出。字段赋值、权限和业务校验由核心负责。
 mod editor;
+pub(crate) mod logs;
 mod process;
 use crate::settings::{Edit, Source, resolve};
 use crate::{app::action::Action, config, mock};
@@ -17,6 +18,25 @@ struct Cli {
 /// 支持的外部操作。
 #[derive(Subcommand)]
 pub enum Command {
+    /// 配置本机和风天气凭据。
+    #[cfg(windows)]
+    Weather {
+        /// 凭据操作。
+        #[command(subcommand)]
+        action: crate::weather::client::Operation,
+    },
+    /// 查看最近日志及最近一次崩溃。
+    Logs {
+        /// 持续跟踪。
+        #[arg(long)]
+        follow: bool,
+        /// 最低级别。
+        #[arg(long,value_parser=["error","warn","info","debug","trace"])]
+        level: Option<String>,
+        /// 在文件管理器中打开。
+        #[arg(long,conflicts_with_all=["level","follow"])]
+        open: bool,
+    },
     /// 启动后台实例，已运行时保持现状。
     Start,
     /// 请求当前会话的 Isola 正常退出。
@@ -68,6 +88,21 @@ impl Command {
     /// 所有读取都基于有效快照，敏感信息不进入列表。
     pub fn run(self, path: &Path) -> Result<String, Box<dyn std::error::Error>> {
         match self {
+            #[cfg(windows)]
+            Self::Weather { action } => Ok(crate::weather::client::run(
+                path.parent().ok_or("Missing directory")?,
+                action,
+            )?),
+            Self::Logs {
+                follow,
+                level,
+                open,
+            } => Ok(logs::run(
+                &path.with_file_name("logs"),
+                follow,
+                level.as_deref(),
+                open,
+            )?),
             Self::Start | Self::Stop | Self::Restart | Self::Status => Ok(process::run(self)?),
             Self::ConfigPath => Ok(path.display().to_string()),
             Self::Check => {

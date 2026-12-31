@@ -62,31 +62,64 @@ impl RowScroll {
         let offset = (-f32::from(self.handle.offset().y)).clamp(0., max);
         let first = ((offset / height) as usize).saturating_sub(1);
         let end = (((offset + view) / height).ceil() as usize + 1).min(n);
+        let content =
+            div()
+                .relative()
+                .flex_none()
+                .h(px(total))
+                .w_full()
+                .children((first..end).map(|i| {
+                    row(i)
+                        .absolute()
+                        .top(px(i as f32 * height))
+                        .h(px(height))
+                        .w_full()
+                }));
+        self.surface(id, view, total, now, content)
+    }
+    /// 长正文由 GPUI 测量真实行高，复用定高列表的滚轮、悬停和淡出策略。
+    pub fn content(
+        &self,
+        id: &'static str,
+        view: f32,
+        now: Instant,
+        content: gpui::Div,
+    ) -> gpui::Div {
+        self.surface(
+            id,
+            view,
+            view + f32::from(self.handle.max_offset().y),
+            now,
+            content,
+        )
+    }
+    /// 同一套覆盖式滚动条，不占文字宽度。
+    fn surface(
+        &self,
+        id: &'static str,
+        view: f32,
+        total: f32,
+        now: Instant,
+        content: gpui::Div,
+    ) -> gpui::Div {
+        let max = (total - view).max(0.);
+        let offset = (-f32::from(self.handle.offset().y)).clamp(0., max);
         let last = self.last.clone();
         let hover = self.hover.clone();
-        let list =
-            div()
-                .id(id)
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.handle)
-                .on_hover(move |v, w, _| {
-                    hover.set(*v);
-                    w.refresh()
-                })
-                .on_scroll(move |_, w, _| {
-                    last.set(Some(Instant::now()));
-                    w.refresh()
-                })
-                .child(div().relative().flex_none().h(px(total)).w_full().children(
-                    (first..end).map(|i| {
-                        row(i)
-                            .absolute()
-                            .top(px(i as f32 * height))
-                            .h(px(height))
-                            .w_full()
-                    }),
-                ));
+        let list = div()
+            .id(id)
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.handle)
+            .on_hover(move |v, w, _| {
+                hover.set(*v);
+                w.refresh()
+            })
+            .on_scroll(move |_, w, _| {
+                last.set(Some(Instant::now()));
+                w.refresh()
+            })
+            .child(content);
         let age = self
             .last
             .get()

@@ -17,6 +17,18 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    /// 天气服务。
+    #[setting(group)]
+    #[garde(skip)]
+    pub weather: isola_components::weather::WeatherSettings,
+    /// 日历显示。
+    #[setting(group)]
+    #[garde(skip)]
+    pub calendar: isola_components::calendar::CalendarConfig,
+    /// 日志和故障诊断。
+    #[setting(group)]
+    #[garde(skip)]
+    pub log: super::diagnostics::Log,
     /// 聚焦交互。
     #[setting(group)]
     #[garde(skip)]
@@ -47,6 +59,16 @@ pub struct Preferences {
     pub appearance: Appearance,
 }
 
+impl AsRef<isola_components::calendar::CalendarConfig> for Preferences {
+    fn as_ref(&self) -> &isola_components::calendar::CalendarConfig {
+        &self.calendar
+    }
+}
+impl AsRef<isola_components::weather::WeatherSettings> for Preferences {
+    fn as_ref(&self) -> &isola_components::weather::WeatherSettings {
+        &self.weather
+    }
+}
 impl AsRef<Time> for Preferences {
     fn as_ref(&self) -> &Time {
         &self.time
