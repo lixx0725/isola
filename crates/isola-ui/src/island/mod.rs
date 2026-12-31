@@ -113,7 +113,7 @@ impl<P: Appearance> Island<P> {
                 view.last_press = None;
                 view.hover = None;
                 view.preview = None;
-                view.opened = None;
+                view.close_panel();
                 cx.notify();
             }
         })
@@ -209,7 +209,7 @@ impl<P: Appearance> Island<P> {
             .opened
             .is_some_and(|session| !self.owner(session.origin).is_some_and(|v| v.keep_panel()))
         {
-            self.opened = None;
+            self.close_panel();
         }
         if self.last_press.is_some_and(|id| !self.visible(id)) {
             self.pending = None;
@@ -302,7 +302,7 @@ impl<P: Appearance> Island<P> {
             self.popup = None;
             self.hover = None;
             self.preview = None;
-            self.opened = None;
+            self.close_panel();
             self.rebuild(window);
             cx.notify();
             return;
@@ -326,7 +326,7 @@ impl<P: Appearance> Island<P> {
             self.popup = None;
             self.shake = None;
             self.fade = Tween::new(0.);
-            self.opened = None;
+            self.close_panel();
         }
         self.wake = None;
         cx.notify();

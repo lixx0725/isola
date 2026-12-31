@@ -1,5 +1,9 @@
 # Isola 接手约定
 
+## 设计入口
+
+涉及界面设计、评审或交互实现时，先读 [.agents/skills/isola-design/SKILL.md](.agents/skills/isola-design/SKILL.md)，按任务读取其 references。支持仓库 Skill 的客户端可直接调用 $isola-design。用户提到旧版时按其中流程只读对照 archive/pre-rebuild。纯讨论保持只读。
+
 开工前读 README.md、docs/HANDOFF.md、docs/ARCHITECTURE.md 和 docs/ENGINEERING.md，再按任务查阅配置、UI、性能和计划。以工作区源码和用户最新决定为准，区分已实现与愿景。检查分支、提交和本地差异，不重置别人的改动。
 
 ## 按任务定位

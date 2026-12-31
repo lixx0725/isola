@@ -10,6 +10,8 @@ pub(crate) struct Row {
 }
 /// 主体与胶囊两端的安全距离。
 pub(crate) const INSET: f32 = 18.;
+/// 多项时首尾控件已有内部余量，各收回 5 个逻辑像素。单项维持时钟原有宽度。
+const EDGE_REBATE: f32 = 10.;
 /// 一级组件之间的逻辑像素。
 pub(crate) const GAP: f32 = 6.;
 impl Row {
@@ -22,6 +24,11 @@ impl Row {
                 2. * INSET + width
             } else {
                 row.width + GAP + width
+                    - if row.slots.len() == 1 {
+                        EDGE_REBATE
+                    } else {
+                        0.
+                    }
             };
             if next > limit {
                 break;
@@ -40,7 +47,8 @@ mod tests {
         assert_eq!(Row::measure([].into_iter(), 228.).width, 0.);
         let row = Row::measure([76., 60., 100.].into_iter(), 228.);
         assert_eq!(row.slots, [76., 60.]);
-        assert_eq!(row.width, 178.);
+        assert_eq!(row.width, 168.);
+        assert_eq!(Row::measure([76.].into_iter(), 228.).width, 112.);
     }
 }
 

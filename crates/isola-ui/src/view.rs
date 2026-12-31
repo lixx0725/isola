@@ -49,6 +49,8 @@ impl RenderContext<'_> {
 }
 /// 一个实例仅注册一次，借用能力本身就是可用性声明。
 pub trait View<P>: Component<P> {
+    /// 面板结束会话时丢弃临时输入，淡出帧仍可读取展示数据。
+    fn panel_closed(&self) {}
     /// 行内分段编辑可接管 Tab、步进及取消，普通文字仍交平台输入法。
     fn editor_key(&self, _: isola_core::input::Edit) -> bool {
         false

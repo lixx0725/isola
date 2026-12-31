@@ -168,8 +168,9 @@ pub fn demo(now: i64) -> Snapshot {
             sunset: Some("17:25".into()),
         });
         data.hours.push(Hour {
-            at: now + i64::from(i) * 3600,
-            label: format!("{:02}:00", (i + i32::from(start.hour())) % 24),
+            at: now - i64::from(start.minute()) * 60 - i64::from(start.second())
+                + i64::from(i + 1) * 3600,
+            label: format!("{:02}:00", (i + 1 + i32::from(start.hour())) % 24),
             text: "多云".into(),
             temp: i as i16 + 5,
         });
@@ -179,6 +180,52 @@ pub fn demo(now: i64) -> Snapshot {
         updated: now,
         ..Default::default()
     }
+}
+/// 演示刷新轮换多云、即将降雨和正在降雪。样本只存在内存中。
+pub fn next_demo(now: i64, previous: &Snapshot) -> Snapshot {
+    let mut next = demo(now);
+    next.sequence = previous.sequence;
+    next.hidden.clone_from(&previous.hidden);
+    let f = &mut next.data;
+    let snow = !previous.data.samples.is_empty() && !previous.data.wet;
+    if previous.data.wet {
+        return next;
+    }
+    f.issued = now;
+    f.rain_until = now + 900;
+    f.samples = (0..24)
+        .map(|i| Sample {
+            at: now + i * 300,
+            snow,
+            mm: if (if snow { 0 } else { 4 }..16).contains(&i) {
+                0.03 * (8. - (i as f64 - 8.).abs()).max(1.)
+            } else {
+                0.
+            },
+        })
+        .collect();
+    if snow {
+        f.condition = "小雪".into();
+        f.temperature = Some(0);
+        f.feels = Some(-3);
+        f.wet = true;
+        f.amount = Some(0.5);
+        f.intensity = Some(0.36);
+    }
+    if let Some(h) = f.hours.first_mut() {
+        h.text = if snow { "小雪" } else { "小雨" }.into();
+    }
+    next
+}
+#[test]
+fn demo_cycle_uses_real_trend_rules() {
+    let dry = demo(100);
+    let rain = next_demo(110, &dry);
+    assert_eq!(rain.data.upcoming(110, 60).unwrap().at, 1310);
+    let snow = next_demo(120, &rain);
+    assert!(snow.data.trend(120, false).unwrap()[0].snow);
+    assert!(snow.data.summary(120).contains("后停"));
+    assert!(next_demo(130, &snow).data.samples.is_empty());
 }
 #[test]
 fn dismissal_survives_restarts_but_not_escalation_or_expiration() {

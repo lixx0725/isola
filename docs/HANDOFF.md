@@ -1,5 +1,9 @@
 # 接手记录 · P1.4 · 0.0.1
 
+## 当前设计与天气
+
+先读[仓库规范](../.agents/skills/isola-design/SKILL.md)。实况与七日趋势在 isola-components/src/weather/view/chart.rs，预警交互在同级 view.rs。测试顺序见 [WEATHER.md](WEATHER.md)。检查预警详情长文、首尾留白、Tab 动效、日历外点与 Esc。Windows 真机、真实天气凭据与各缩放比例仍需实测。本次没有配置格式、数据库或依赖变更。
+
 **桌面设置与提醒**　基点 046810f。先读[组件接入](COMPONENTS.md)、[时间工具](TIME.md)和[交互验收](UI.md)。窗口隐藏创建后先提交位置与尺寸再裁剪，外圈按可见身份仲裁。宿主串行处理 SQLite 和时间任务。
 
 Windows 桌面待验收。检查冷启动闪窗、托盘显隐、缩放、模拟切换、休眠和聚焦期间闹钟接管。Linux 交叉检查可用系统 SQLite 绑定检查 Rust 类型，原生 bundled SQLite 和链接由 Windows CI 验证。

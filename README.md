@@ -1,5 +1,7 @@
 # Isola
 
+[Isola 设计规范](.agents/skills/isola-design/SKILL.md)随源码提供。开发或评审界面时可直接引用 `$isola-design`，也可从 AGENTS.md 进入。天气实况按短时降水切换趋势，预报为七日温度区间，演示模式点击刷新轮换多云、降雨和降雪。
+
 **[日历](docs/CALENDAR.md)与[天气](docs/WEATHER.md)**　悬停日期查看农历与近期事项，点击可编辑年月并复制日期。天气默认关闭，可在托盘设置的「天气」中先打开离线演示，再启用天气。实况、预报、预警共用底部导航。预警摘要的 × 同时收起岛上警告图标和摘要，详情仍可在预警页查看。
 
 **升级提示**　如果配置中有 calendar.sunday_first，请删除该行，并在 [calendar] 下使用 week_start = "monday" 或 "sunday"。执行 `isola check` 检查配置。无需删除 isola.db。

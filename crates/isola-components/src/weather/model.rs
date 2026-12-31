@@ -95,7 +95,7 @@ impl Forecast {
         &self.samples[self.samples.partition_point(|s| s.at <= now - 300)..]
     }
     /// 实况过旧时不据此断言降水仍在持续。
-    fn raining(&self, now: i64) -> bool {
+    pub(super) fn raining(&self, now: i64) -> bool {
         self.wet && (0..1800).contains(&(now - self.observed))
     }
     /// 连续两个时间片均有降水才预告，已开始的过程不补发。
@@ -185,4 +185,104 @@ pub struct Day {
     pub low: i16,
     /// 最高摄氏度。
     pub high: i16,
+}
+
+/// 仅在当前组件会话内记住已查看的预警链和等级，收起操作不改变已读。
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(super) struct ReadAlerts(std::collections::BTreeMap<String, u8>);
+#[cfg(any(windows, test))]
+impl ReadAlerts {
+    /// 打开列表确认全部，直达详情只确认当前项。
+    pub(super) fn visit(&mut self, alerts: &[Warning], selected: Option<&Warning>, now: i64) {
+        self.0
+            .retain(|key, _| alerts.iter().any(|a| a.origin == *key && a.expires > now));
+        for w in alerts.iter().filter(|w| {
+            w.expires > now && selected.is_none_or(|x| x.origin == w.origin && x.rank == w.rank)
+        }) {
+            self.0.insert(w.origin.clone(), w.rank);
+        }
+    }
+    /// 升级后的预警重新显示未读标记。
+    pub(super) fn unread(&self, w: &Warning) -> bool {
+        self.0.get(&w.origin).is_none_or(|rank| w.rank > *rank)
+    }
+}
+impl Forecast {
+    /// 设计约定：只有有效时间片决定是否显示柱图，过去一小时累积量不触发切换。
+    pub fn trend(&self, now: i64, hourly: bool) -> Option<&[Sample]> {
+        let points = self.remaining(now);
+        (!hourly && points.iter().any(|s| s.mm > 0.)).then_some(points)
+    }
+    /// 对齐未来六个整点，过期小时不能继续充当预报。
+    pub fn next_hours(&self, now: i64) -> impl Iterator<Item = &Hour> {
+        self.hours.iter().filter(move |h| h.at >= now).take(6)
+    }
+}
+/// 全周共享温标，极端值与单温度日都要保留可见的圆头。
+#[cfg(any(windows, test))]
+pub(super) fn axis(days: &[Day]) -> impl Fn(i16) -> f32 + use<> {
+    let low = days.iter().map(|d| d.low).min().unwrap_or_default() as f32;
+    let high = days.iter().map(|d| d.high).max().unwrap_or_default() as f32;
+    move |value| {
+        if high <= low {
+            48.
+        } else {
+            96. * ((value as f32 - low) / (high - low)).clamp(0., 1.)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::weather::demo;
+    #[test]
+    fn unread_is_independent_of_expiry_and_dismissal() {
+        let mut f = demo(100).data;
+        let mut read = ReadAlerts::default();
+        read.visit(&f.alerts, Some(&f.alerts[0]), 101);
+        assert!(!read.unread(&f.alerts[0]) && read.unread(&f.alerts[1]));
+        read.visit(&f.alerts, None, 102);
+        assert!(f.alerts.iter().all(|w| !read.unread(w)));
+        f.alerts[1].rank += 1;
+        assert!(read.unread(&f.alerts[1]));
+        read.visit(&f.alerts, None, 500);
+        assert!(read.unread(&f.alerts[0]));
+    }
+    #[test]
+    fn trend_falls_back_and_honors_hour_override() {
+        let mut f = demo(100).data;
+        f.amount = Some(1.);
+        assert!(f.trend(100, false).is_none());
+        f.samples = vec![
+            Sample {
+                at: 200,
+                mm: 0.,
+                snow: false,
+            },
+            Sample {
+                at: 500,
+                mm: 0.3,
+                snow: true,
+            },
+        ];
+        f.issued = 100;
+        f.rain_until = 900;
+        assert!(f.trend(101, false).unwrap()[1].snow);
+        assert!(f.trend(101, true).is_none());
+        assert!(f.trend(800, false).is_none());
+        assert!(f.trend(900, false).is_none());
+        assert_eq!(f.next_hours(101).count(), 6);
+    }
+    #[test]
+    fn weekly_range_handles_equal_days_and_outliers() {
+        let mut days = demo(100).data.days;
+        assert_eq!(axis(&days)(-50), 0.);
+        assert_eq!(axis(&days)(90), 96.);
+        for d in &mut days {
+            d.low = 2;
+            d.high = 2;
+        }
+        assert_eq!(axis(&days)(2), 48.);
+    }
 }

@@ -95,7 +95,7 @@ pub(crate) fn start(
                 }
                 if current.demo {
                     if force {
-                        cache.state = isola_components::weather::demo(now);
+                        cache.state = isola_components::weather::next_demo(now, &cache.state);
                         cache.state.data.restrict(&current);
                     }
                     if changed || force {

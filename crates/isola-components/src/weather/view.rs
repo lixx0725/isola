@@ -1,4 +1,5 @@
 //! 天气三页共享一份本地只读快照。预览点击只预选详情，真正的窗口切换由岛路由。
+mod chart;
 use super::{Action, Forecast, Snapshot, Warning, WeatherSettings, icon::symbol};
 use gpui::{AnyElement, Div, Window, div, prelude::*, px, rgb, rgba};
 use isola_core::component::{
@@ -19,6 +20,10 @@ use std::{
 struct Pages {
     /// 当前页签。
     tab: Cell<usize>,
+    /// 与时间组件共用可中断的导航缓动。
+    slide: RefCell<Option<isola_ui::Tween>>,
+    /// 内容只渲染新页，导航条连续过渡。
+    entry: Cell<Option<(std::time::Instant, f32)>>,
     /// 用户正在阅读的预警。
     detail: RefCell<Option<Warning>>,
     /// 点击预览的导航意图。
@@ -27,13 +32,33 @@ struct Pages {
     alerts: RowScroll,
     /// 详情位置。
     body: RowScroll,
-    /// 日期预报位置。
-    days: RowScroll,
+    /// 各种趋势共用同一块空间。
+    chart: chart::Chart,
+    /// 只在本次组件生命周期记住已读。
+    seen: RefCell<super::model::ReadAlerts>,
 }
 impl Pages {
+    /// 点击切页立即交接输入，动效从当前采样值接续。
+    fn go(&self, target: usize) {
+        let from = self.tab.replace(target);
+        if from == target {
+            return;
+        }
+        let now = std::time::Instant::now();
+        self.entry
+            .set(Some((now, if target > from { 1. } else { -1. })));
+        self.slide
+            .borrow_mut()
+            .get_or_insert_with(|| isola_ui::Tween::new(from as f32))
+            .target(target as f32, isola_ui::motion::TAB_MS, now);
+    }
     /// 在预警列表与详情间切换时只重置正文滚动位置。
-    fn read(&self, item: Option<Warning>) {
-        self.tab.set(2);
+    fn read(&self, data: &Snapshot, item: Option<Warning>) {
+        self.seen
+            .borrow_mut()
+            .visit(&data.data.alerts, item.as_ref(), now());
+        self.chart.leave();
+        self.go(2);
         self.detail.replace(item);
         self.body.reset()
     }
@@ -55,10 +80,7 @@ fn now() -> i64 {
 }
 /// 预警标题固定，只有小图标跟随级别。
 fn warning(t: &Theme, w: &Warning) -> Div {
-    div()
-        .text_color(rgb(t.severity(w.rank)))
-        .text_size(px(15.))
-        .child("⚠")
+    super::icon::triangle(t.severity(w.rank))
 }
 /// 发布与截止的绝对时间必须带日期，避免跨日同一时刻歧义。
 fn stamp(sec: i64) -> String {
@@ -89,6 +111,7 @@ fn wake(s: &Snapshot) -> Refresh {
         .iter()
         .filter(|w| w.expires > time)
         .map(|w| w.expires - time)
+        .chain((s.data.rain_until > time).then(|| s.data.rain_until - time))
         .min()
         .unwrap_or(60)
         .min(60);
@@ -175,27 +198,42 @@ impl<P: AsRef<WeatherSettings>> View<P> for Weather {
         Some(self)
     }
     fn select(&self, _: Option<&'static str>) {
+        self.page.chart.reset();
         if let Some(w) = self.page.route.take() {
-            self.page.read(w)
+            self.page.read(&self.data.borrow(), w)
         } else {
             self.page.tab.set(0);
             self.page.detail.take();
         }
+        self.page.slide.take();
+        self.page.entry.take();
     }
     fn key(&self, e: isola_core::input::Edit, _: bool) -> bool {
         if e == isola_core::input::Edit::Cancel
             && self.page.tab.get() == 2
             && self.page.detail.borrow().is_some()
         {
-            self.page.read(None);
+            self.page.read(&self.data.borrow(), None);
             return true;
         }
         false
     }
 }
 impl Compact for Weather {
-    fn measure(&self, _: &Window, _: &Theme) -> f32 {
-        54.
+    fn measure(&self, w: &Window, t: &Theme) -> f32 {
+        // 设计约定：普通天气与预警图标等宽，数字按位数预留。
+        let pattern = if self
+            .data
+            .borrow()
+            .data
+            .temperature
+            .is_some_and(|n| n <= -10 || n >= 100)
+        {
+            "-00°"
+        } else {
+            "00°"
+        };
+        26. + isola_ui::controls::readout_width(w, t, pattern, 14.)
     }
     fn refresh(&self, _: &RenderContext<'_>) -> Refresh {
         wake(&self.data.borrow())
@@ -211,7 +249,7 @@ impl Compact for Weather {
             .flex()
             .items_center()
             .gap(px(5.))
-            .child(icon)
+            .child(div().w(px(17.)).flex().justify_center().child(icon))
             .text_size(px(14.))
             .child(temp(f))
             .into_any_element()
@@ -352,13 +390,50 @@ impl Weather {
         } else {
             "更新中".into()
         };
+        let time = now();
+        let active = s.data.alerts.iter().filter(|w| w.expires > time).count();
+        let nav = self.page.clone();
+        let data = self.data.clone();
         div()
             .w_full()
             .h(px(30.))
+            .flex_none()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .child(div().flex_1().truncate().child(title))
+            .gap(px(6.))
+            .child(div().min_w_0().truncate().child(title))
+            .when_some(
+                s.data.primary(time).filter(|_| self.page.tab.get() != 2),
+                |d, item| {
+                    d.child(
+                        button("weather-alerts", move || nav.read(&data.borrow(), None))
+                            .gap(px(3.))
+                            .text_size(px(11.))
+                            .text_color(rgb(t.secondary))
+                            .child(warning(t, item))
+                            .child(active.to_string()),
+                    )
+                },
+            )
+            .child(div().flex_1())
+            .when(
+                self.page.tab.get() == 2
+                    && s.hidden.keys().any(|id| {
+                        s.data
+                            .alerts
+                            .iter()
+                            .any(|a| a.origin == *id && a.expires > time)
+                    }),
+                |v| {
+                    v.child(
+                        button("restore", self.visibility(vec![]))
+                            .text_size(px(10.))
+                            .text_color(rgb(t.secondary))
+                            .child("恢复提示"),
+                    )
+                },
+            )
+            .when(!s.data.simulated, |v| v.child(source(&s.data, t)))
             .child(muted(t, status))
             .child(icon_button("weather-refresh", "↻", move || {
                 send(Action::Refresh)
@@ -392,105 +467,67 @@ impl Weather {
         if let Some(a) = &f.air {
             details.push(format!("空气 {a}"))
         }
-        let solar = f.days.first().and_then(|d| {
-            Some(format!(
-                "日出 {}   日落 {}",
-                d.sunrise.as_ref()?,
-                d.sunset.as_ref()?
-            ))
-        });
+        let time = now();
+        let date = jiff::ZonedDateTime::now().date().to_string();
+        let today = f.days.iter().find(|day| day.label == date);
+        let mut extra = vec![];
+        if f.raining(time) {
+            if let Some(rate) = f.intensity {
+                extra.push(format!("{rate:.1} mm/h"))
+            }
+            if let Some(mm) = f.amount {
+                extra.push(format!("近1小时 {mm:.1} mm"))
+            }
+        }
+        if extra.is_empty()
+            && let Some(day) = today
+        {
+            if let Some(rise) = &day.sunrise {
+                extra.push(format!("日出 {rise}"))
+            }
+            if let Some(set) = &day.sunset {
+                extra.push(format!("日落 {set}"))
+            }
+        }
+        let mut text = vec![f.condition.clone()];
+        if let Some(day) = today {
+            text.push(format!("{}° – {}°", day.low, day.high))
+        }
+        if let Some(value) = f.feels {
+            text.push(format!("体感 {value}°"))
+        }
         div()
-            .flex_1()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(9.))
+            .h(px(156.))
+            .justify_between()
             .child(
                 div()
                     .flex()
+                    .h(px(53.))
                     .items_center()
-                    .gap(px(13.))
-                    .child(symbol(&f.condition, f.night, 43.))
-                    .child(div().text_size(px(39.)).child(temp(f)))
-                    .children(
-                        f.days
-                            .first()
-                            .map(|d| muted(t, format!("{}° / {}°", d.low, d.high))),
+                    .gap(px(9.))
+                    .child(symbol(&f.condition, f.night, 37.))
+                    .child(div().text_size(px(32.)).line_height(px(42.)).child(temp(f)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .line_height(px(17.))
+                            .gap(px(2.))
+                            .child(div().truncate().text_size(px(11.)).child(text.join("  ")))
+                            .when(!extra.is_empty(), |d| d.child(muted(t, extra.join("  ")))),
                     ),
             )
-            .child(div().text_size(px(14.)).child(f.summary(now())))
             .child(muted(t, details.join("   ")))
-            .children(solar.map(|text| muted(t, text)))
-    }
-    /// 小时条与日预报共用滚动区域，避免在狭窄岛上横向溢出。
-    fn forecast(&self, f: &Forecast, cx: &RenderContext<'_>) -> Div {
-        let t = cx.theme;
-        if f.hours.is_empty() && f.days.is_empty() {
-            return div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(muted(t, "暂无预报"));
-        }
-        let mut content = div().flex().flex_col().pr(px(6.));
-        for group in f.hours.chunks(4) {
-            content = content.child(div().flex().w_full().h(px(62.)).items_center().children(
-                group.iter().map(|h| {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(muted(t, h.label.clone()))
-                        .child(symbol(
-                            &h.text,
-                            !matches!(
-                                h.label.get(..2).and_then(|s| s.parse::<u8>().ok()),
-                                Some(6..=17)
-                            ),
-                            16.,
-                        ))
-                        .child(format!("{}°", h.temp))
-                }),
-            ));
-        }
-        for day in &f.days {
-            content = content.child(
-                div()
-                    .h(px(32.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(muted(
-                        t,
-                        day.label.get(5..).unwrap_or(&day.label).to_owned(),
-                    ))
-                    .child(symbol(&day.text, false, 18.))
-                    .child(div().flex_1().truncate().child(day.text.clone()))
-                    .child(muted(t, format!("{}°", day.low)))
-                    .child(format!("{}°", day.high)),
-            );
-        }
-        self.page
-            .days
-            .content("forecast", 169., cx.frame.ui_now, content)
+            .child(self.trend(f, t, time))
     }
     /// 列表始终包含已收起但未失效的记录。
     fn listing(&self, s: &Snapshot, list: &[&Warning], cx: &RenderContext<'_>) -> Div {
         let t = cx.theme;
-        let restore = self.visibility(vec![]);
-        let mut head = self.header(s, t);
-        if !s.hidden.is_empty() {
-            head = head.child(
-                button("restore", restore)
-                    .text_size(px(10.))
-                    .text_color(rgb(t.secondary))
-                    .child("恢复提示"),
-            )
-        }
+        let head = self.header(s, t);
         let body = div().flex_1().flex().flex_col().child(head);
         if list.is_empty() {
             return body.child(
@@ -514,37 +551,50 @@ impl Weather {
         body.child(
             self.page
                 .alerts
-                .rows("alerts", list.len(), 53., 169., cx.frame.ui_now, |i| {
+                .rows("alerts", list.len(), 51., 156., cx.frame.ui_now, |i| {
                     let w = list[i];
                     let page = self.page.clone();
                     let item = w.clone();
-                    div().pr(px(6.)).child(
-                        button(("alert", i), move || page.read(Some(item.clone())))
-                            .w_full()
-                            .h_full()
-                            .rounded(px(10.))
-                            .hover(|v| v.bg(rgba(0xffffff0c)))
-                            .gap(px(9.))
-                            .child(warning(t, w))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.))
-                                    .child(div().truncate().child(w.title.clone()))
-                                    .child(muted(t, format!("{}  {}", w.sender, expiry(w, now())))),
-                            )
-                            .child(muted(t, "›")),
+                    let data = self.data.clone();
+                    div().py(px(1.)).child(
+                        button(("alert", i), move || {
+                            page.read(&data.borrow(), Some(item.clone()))
+                        })
+                        .w_full()
+                        .h_full()
+                        .px(px(10.))
+                        .rounded(px(10.))
+                        .hover(|v| v.bg(rgba(0xffffff0c)))
+                        .gap(px(9.))
+                        .child(warning(t, w))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .line_height(px(17.))
+                                .child(div().truncate().child(w.title.clone()))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(muted(t, w.sender.clone()).flex_1().min_w_0())
+                                        .child(muted(t, short_end(w, now())).flex_none()),
+                                ),
+                        )
+                        .child(muted(t, "›")),
                     )
                 }),
         )
     }
     /// 保留当前阅读副本，过期绝不自动将用户切换到另一条公告。
-    fn detail(&self, w: &Warning, list: &[&Warning], cx: &RenderContext<'_>) -> Div {
+    fn detail(&self, f: &Forecast, w: &Warning, list: &[&Warning], cx: &RenderContext<'_>) -> Div {
         let t = cx.theme;
         let nav = self.page.clone();
+        let data = self.data.clone();
         let time = now();
         let index = list.iter().position(|item| item.origin == w.origin);
         let item = index.map_or(w, |i| list[i]);
@@ -554,9 +604,23 @@ impl Weather {
             .items_center()
             .h(px(29.))
             .gap(px(5.))
-            .child(icon_button("back", "‹", move || nav.read(None)))
-            .child(div().flex_1().truncate().child(item.title.clone()))
-            .child(warning(t, item));
+            .child(icon_button("back", "‹", move || {
+                nav.read(&data.borrow(), None)
+            }))
+            .child(warning(t, item))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(11.))
+                    .text_color(rgb(t.secondary))
+                    .child(if index.is_some() {
+                        short_end(item, time)
+                    } else {
+                        "已解除或过期".to_owned()
+                    }),
+            )
+            .when(!f.simulated, |v| v.child(source(f, t)));
         if let Some(i) = index
             && list.len() > 1
         {
@@ -567,8 +631,12 @@ impl Weather {
             ] {
                 let nav = self.page.clone();
                 let next = list[next].clone();
+                let data = self.data.clone();
                 head = head.child(
-                    icon_button(name, label, move || nav.read(Some(next.clone()))).size(px(20.)),
+                    icon_button(name, label, move || {
+                        nav.read(&data.borrow(), Some(next.clone()))
+                    })
+                    .size(px(20.)),
                 );
             }
         }
@@ -577,48 +645,66 @@ impl Weather {
         } else {
             expiry(item, time)
         };
-        let source = div()
+        // 设计约定：长标题、出处和日期与正文一起滚动，短导航始终可达。
+        let content = div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(3.))
-            .child(muted(t, item.sender.clone()))
-            .child(muted(
-                t,
-                format!(
-                    "{}　{}",
-                    item.issued
-                        .map(|x| format!("{} 发布", stamp(x)))
-                        .unwrap_or_default(),
-                    end
-                ),
-            ));
-        let content = div()
-            .w_full()
+            .flex_none()
             .pr(px(9.))
-            .text_size(px(12.))
-            .line_height(px(19.))
-            .text_color(rgb(0xd1d1d6))
-            .child(item.detail.clone());
+            .gap(px(4.))
+            .line_height(px(16.))
+            .text_size(px(11.))
+            .text_color(rgb(t.secondary))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .text_color(rgb(t.foreground))
+                    .child(item.title.clone()),
+            )
+            .child(item.sender.clone());
+        let timing = if let Some(at) = item.issued {
+            format!("{} 发布   {end}", stamp(at))
+        } else {
+            end
+        };
+        let content = content.child(div().text_size(px(10.)).child(timing)).child(
+            div()
+                .pt(px(5.))
+                .text_size(px(12.))
+                .line_height(px(20.))
+                .text_color(rgb(0xdadade))
+                .child(item.detail.clone()),
+        );
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(5.))
             .child(head)
-            .child(source)
             .child(
                 self.page
                     .body
-                    .content("alert-body", 122., cx.frame.ui_now, content),
+                    .content("alert-body", 153., cx.frame.ui_now, content),
             )
     }
 }
 impl Panel for Weather {
     fn panel_size(&self) -> (f32, f32) {
-        (334., 266.)
+        (320., 244.)
     }
     fn panel_refresh(&self, cx: &RenderContext<'_>) -> Refresh {
-        [&self.page.alerts, &self.page.days, &self.page.body]
+        if cx.animate
+            && self
+                .page
+                .slide
+                .borrow()
+                .as_ref()
+                .is_some_and(|v| v.sample(cx.frame.ui_now).1)
+        {
+            return Refresh::Frame;
+        }
+        [&self.page.alerts, &self.page.body]
             .iter()
             .fold(wake(&self.data.borrow()), |r, s| {
                 r.merge(s.refresh(cx.frame.ui_now))
@@ -628,16 +714,30 @@ impl Panel for Weather {
         let s = self.data.borrow();
         let nav = self.page.clone();
         let tab = nav.tab.get();
+        let (position, moving) = nav
+            .slide
+            .borrow()
+            .as_ref()
+            .filter(|_| cx.animate)
+            .map_or((tab as f32, false), |slide| slide.sample(cx.frame.ui_now));
+        let (x, opacity) = nav
+            .entry
+            .get()
+            .filter(|_| moving)
+            .map_or((0., 1.), |(at, dir)| {
+                isola_ui::motion::page_entry(cx.frame.ui_now.saturating_duration_since(at), dir)
+            });
         let t = cx.theme;
+        let time = now();
         let list = s
             .data
             .alerts
             .iter()
-            .filter(|w| w.expires > now())
+            .filter(|w| w.expires > time)
             .collect::<Vec<_>>();
         let body = if tab == 2 {
             if let Some(w) = nav.detail.borrow().as_ref() {
-                self.detail(w, &list, cx)
+                self.detail(&s.data, w, &list, cx)
             } else {
                 self.listing(&s, &list, cx)
             }
@@ -653,6 +753,10 @@ impl Panel for Weather {
                     self.forecast(&s.data, cx)
                 })
         };
+        let unread = list
+            .iter()
+            .find(|w| nav.seen.borrow().unread(w))
+            .map(|w| w.rank);
         let items = ["实况", "预报", "预警"]
             .into_iter()
             .enumerate()
@@ -662,70 +766,81 @@ impl Panel for Weather {
                     .gap(px(4.))
                     .items_center()
                     .child(label)
-                    .when(i == 2 && !list.is_empty(), |v| {
+                    .when(i == 2 && unread.is_some(), |v| {
                         v.child(
                             div()
                                 .rounded_full()
                                 .size(px(4.))
-                                .bg(rgb(t.severity(list[0].rank))),
+                                .bg(rgb(t.severity(unread.unwrap_or_default()))),
                         )
                     })
                     .into_any_element()
             })
             .collect();
-        let credits = s
-            .data
-            .credits
-            .iter()
-            .flatten()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        let credits = if credits.is_empty() {
-            "和风天气".into()
-        } else {
-            credits
-        };
+        let data = self.data.clone();
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(
                 div()
-                    .h(px(226.))
+                    .relative()
+                    .left(px(x))
+                    .opacity(opacity)
+                    .h(px(204.))
                     .pt(px(9.))
                     .px(px(17.))
                     .flex()
                     .flex_col()
                     .text_size(px(13.))
-                    .child(body)
-                    .when(!s.data.simulated, |v| {
-                        v.child(
-                            div()
-                                .text_size(px(9.))
-                                .text_color(rgb(0x898990))
-                                .truncate()
-                                .id("weather-credit")
-                                .child(credits.clone())
-                                .tooltip(move |_, cx| cx.new(|_| Credits(credits.clone())).into()),
-                        )
-                    }),
+                    .child(body),
             )
-            .child(tab_bar(
-                "weather-tabs",
-                t,
-                items,
-                tab,
-                tab as f32,
-                move |i| {
-                    nav.tab.set(i);
+            .child(tab_bar("weather-tabs", t, items, tab, position, move |i| {
+                nav.chart.leave();
+                if i == 2 {
+                    nav.read(&data.borrow(), None);
+                } else {
+                    nav.go(i);
                     nav.detail.take();
-                },
-            ))
+                }
+            }))
             .into_any_element()
     }
+}
+/// 列表给出相对时间，详情保留原始日期和时刻。
+fn short_end(w: &Warning, time: i64) -> String {
+    if !w.known_end {
+        return "生效中".into();
+    }
+    let left = (w.expires - time + 59) / 60;
+    if left < 60 {
+        format!("{left} 分钟后到期")
+    } else if left < 1440 {
+        format!("约 {} 小时后到期", (left + 30) / 60)
+    } else {
+        format!(
+            "{} 到期",
+            stamp(w.expires).split_whitespace().next().unwrap_or("")
+        )
+    }
+}
+/// 归因入口跟随页头，长链接不占用导航上方的阅读空间。
+fn source(f: &Forecast, t: &Theme) -> impl IntoElement {
+    let credits = f
+        .credits
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join("\n");
+    div()
+        .id("weather-credit")
+        .text_size(px(10.))
+        .text_color(rgb(t.secondary))
+        .child("和风天气")
+        .tooltip(move |_, cx| cx.new(|_| Credits(format!("和风天气\n{credits}"))).into())
 }
 /// 来源声明过长时允许查看全文，不挤压正文。
 struct Credits(

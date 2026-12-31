@@ -86,3 +86,28 @@ pub(super) fn symbol(text: &str, night: bool, size: f32) -> Div {
     }
     icon
 }
+
+/// 固定线宽和留白，避免预警符号回退成彩色表情或改变温度基线。
+pub(super) fn triangle(color: u32) -> Div {
+    div().size(px(16.)).flex_none().child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |b, _, w, _| {
+                let p = |x, y| gpui::point(b.left() + px(x), b.top() + px(y));
+                let mut line = gpui::PathBuilder::stroke(px(1.35));
+                line.move_to(p(8., 1.6));
+                line.line_to(p(15., 14.));
+                line.line_to(p(1., 14.));
+                line.line_to(p(8., 1.6));
+                line.move_to(p(8., 5.8));
+                line.line_to(p(8., 9.5));
+                line.move_to(p(8., 10.8));
+                line.line_to(p(8., 12.));
+                if let Ok(path) = line.build() {
+                    w.paint_path(path, rgb(color));
+                }
+            },
+        )
+        .size_full(),
+    )
+}

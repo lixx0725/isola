@@ -3,6 +3,16 @@ use super::{Appearance, Island, Target};
 use gpui::{Context, Window};
 
 impl<P: Appearance> Island<P> {
+    /// 设计约定：所有关闭路径共用会话出口，不等下次打开才释放草稿。
+    pub(super) fn close_panel(&mut self) -> bool {
+        let Some(session) = self.opened.take() else {
+            return false;
+        };
+        if let Some(v) = self.owner(session.origin) {
+            v.panel_closed();
+        }
+        true
+    }
     /// 点击优先于尚未触发的悬停。双击仅在同一目标上成立。
     pub(super) fn press(
         &mut self,
@@ -23,7 +33,7 @@ impl<P: Appearance> Island<P> {
                 if self.solo.toggle(id, focusable) {
                     // 设计约定：首击可能已响应。双击成立后立即撤掉首击弹层，不再播放淡出。
                     self.last_press = None;
-                    self.opened = None;
+                    self.close_panel();
                     self.popup = None;
                     self.fade = crate::motion::Tween::new(0.);
                     window.activate_window();
@@ -54,12 +64,13 @@ impl<P: Appearance> Island<P> {
         if !self.visible(id) {
             return;
         }
-        let Some(view) = self.owner(id).filter(|v| v.has_panel(id.source)) else {
+        if !self.owner(id).is_some_and(|v| v.has_panel(id.source)) {
             return;
         };
         let session = isola_core::presentation::PanelSession { origin: id };
         let show = self.opened != Some(session);
-        if show {
+        self.close_panel();
+        if show && let Some(view) = self.owner(id) {
             view.select(id.source);
             window.activate_window();
             window.focus(&self.focus, cx);
@@ -154,16 +165,14 @@ impl<P: Appearance> Island<P> {
             {
                 v.release_takeover();
                 self.preview = None;
-                self.opened = None;
+                self.close_panel();
                 cx.stop_propagation();
                 cx.notify();
                 return;
             }
             self.hover = None;
             self.last_press = None;
-            if self.pending.take().is_none()
-                && self.opened.take().is_none()
-                && self.preview.take().is_none()
+            if self.pending.take().is_none() && !self.close_panel() && self.preview.take().is_none()
             {
                 if self.solo.active().is_none() {
                     return;

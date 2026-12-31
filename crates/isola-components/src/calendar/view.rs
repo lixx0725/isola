@@ -35,16 +35,23 @@ struct Browse {
     wheel: Cell<Option<Instant>>,
 }
 impl Browse {
+    /// 放弃草稿不提交，也不吞掉目标控件的点击。
+    fn cancel(&self) {
+        if let Some(field) = self.field.take() {
+            field.blur();
+        }
+        self.error.take();
+    }
     /// 日期动作退出行内编辑。
     fn step(&self, today: Date, m: i32, d: i32) {
-        self.field.take();
+        self.cancel();
         let mut c = self.cursor.get();
         self.error.set((!c.step(today, m, d)).then(Instant::now));
         self.cursor.set(c)
     }
     /// 选中前检查相邻月份是否超出边界。
     fn choose(&self, date: Date) {
-        self.field.take();
+        self.cancel();
         let mut c = self.cursor.get();
         self.error.set((!c.choose(date)).then(Instant::now));
         self.cursor.set(c)
@@ -67,8 +74,8 @@ pub(crate) struct Calendar {
     month: RefCell<Option<(Date, Vec<Day>)>>,
     /// 月份淡入的开始时间与方向。
     transition: Cell<Option<(Instant, f32)>>,
-    /// 公历与农历各有独立反馈。
-    copy: [Copyable; 2],
+    /// 仅公历日期可复制，反馈不改变农历位置。
+    copy: Copyable,
 }
 impl<P: AsRef<CalendarConfig>> Component<P> for Calendar {
     fn descriptor(&self) -> ComponentDescriptor<P> {
@@ -109,9 +116,11 @@ impl<P: AsRef<CalendarConfig>> View<P> for Calendar {
     }
     fn select(&self, _: Option<&'static str>) {
         self.nav.cursor.take();
-        self.nav.field.take();
-        self.nav.error.take();
+        self.nav.cancel();
         self.month.take();
+    }
+    fn panel_closed(&self) {
+        self.nav.cancel();
     }
     fn text_field(&self) -> Option<TextField> {
         self.nav.field.borrow().clone()
@@ -127,8 +136,7 @@ impl<P: AsRef<CalendarConfig>> View<P> for Calendar {
         let parsed = || navigation::parse(&field.value(), today, selected);
         match event {
             Edit::Cancel => {
-                self.nav.field.take();
-                self.nav.error.take();
+                self.nav.cancel();
             }
             Edit::Confirm => match parsed() {
                 Ok(date) => self.nav.choose(date),
@@ -218,7 +226,7 @@ impl Calendar {
 impl Compact for Calendar {
     fn measure(&self, _: &Window, _: &Theme) -> f32 {
         match self.prefs.style {
-            Style::English => 74.,
+            Style::English => 68.,
             Style::Chinese => 96.,
             Style::Date => 48.,
             Style::Weekday => 34.,
@@ -360,7 +368,7 @@ impl Panel for Calendar {
             .get()
             .and_then(|at| (at + Duration::from_secs(2)).checked_duration_since(now))
             .map_or(Refresh::Idle, Refresh::After);
-        self.copy.iter().fold(hint, |v, c| v.merge(c.refresh(now)))
+        hint.merge(self.copy.refresh(now))
     }
     fn render_panel(&self, cx: &RenderContext<'_>) -> AnyElement {
         let t = cx.theme;
@@ -390,7 +398,14 @@ impl Panel for Calendar {
             .items_center()
             .h(px(27.))
             .child(if let Some(field) = nav.field.borrow().as_ref() {
-                field.render(t, "年月或日期").into_any_element()
+                let n = nav.clone();
+                field
+                    .render(t, "年月或日期")
+                    .on_mouse_down_out(move |_, w, _| {
+                        n.cancel();
+                        w.refresh();
+                    })
+                    .into_any_element()
             } else {
                 let n = nav.clone();
                 button("edit-month", move || {
@@ -462,7 +477,7 @@ impl Panel for Calendar {
                 let sub = event.unwrap_or(if self.prefs.lunar { &d.phase } else { "" });
                 if value == date {
                     detail = detail
-                        .child(self.copy[0].render(
+                        .child(self.copy.render(
                             "solar",
                             format!("{}月{}日", date.month(), date.day()),
                             date.to_string(),
@@ -470,13 +485,7 @@ impl Panel for Calendar {
                             t,
                         ))
                         .when(self.prefs.lunar, |v| {
-                            v.child(self.copy[1].render(
-                                "lunar",
-                                d.lunar.clone(),
-                                d.lunar.clone(),
-                                74.,
-                                t,
-                            ))
+                            v.child(div().w(px(74.)).truncate().child(d.lunar.clone()))
                         })
                         .child(
                             div()
@@ -629,4 +638,18 @@ impl Render for Hint {
             .text_color(rgb(0xeeeeee))
             .child(self.0.clone())
     }
+}
+
+#[test]
+fn cancel_releases_field_and_preserves_selection() {
+    let nav = Browse::default();
+    let day = "2026-12-31".parse::<Date>().unwrap();
+    nav.choose(day);
+    let field = TextField::editing("2027-02");
+    nav.field.replace(Some(field.clone()));
+    nav.error.set(Some(Instant::now()));
+    nav.cancel();
+    assert!(!field.active());
+    assert!(nav.field.borrow().is_none() && nav.error.get().is_none());
+    assert_eq!(nav.cursor.get().selected, Some(day));
 }
